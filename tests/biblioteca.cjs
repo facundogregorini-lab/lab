@@ -126,5 +126,29 @@ const URL = 'http://127.0.0.1:4179/biblioteca-el-regreso/';
     check('No page-level horizontal overflow on mobile', await page.evaluate(() => document.documentElement.scrollWidth === innerWidth));
     await page.screenshot({ path: path.join(shots, 'biblioteca-mobile.png') });
     check('No uncaught errors', errors.length === 0);
+
+    // Tablets y celulares viejos (Safari/iOS < 15.4): sin <dialog> ni e.submitter, la ficha y la cuenta tienen que andar igual.
+    const old = await browser.newPage({ viewport: { width: 810, height: 1080 }, hasTouch: true });
+    const oldErrors = [];
+    old.on('pageerror', e => oldErrors.push(e.message));
+    await old.addInitScript(() => { delete window.HTMLDialogElement; Object.defineProperty(SubmitEvent.prototype, 'submitter', { get() { return undefined; } }); });
+    await old.goto(URL + '#A');
+    await old.waitForFunction(() => typeof biblioDebug === 'function');
+    await old.locator('#caseScroll .book[data-id="quijote"]').scrollIntoViewIfNeeded();
+    await old.locator('#caseScroll .book[data-id="quijote"]').tap();
+    await old.waitForSelector('#bookDialog[open]');
+    await old.click('#bookDialog [data-mark="leido"]');
+    await old.click('#bookDialog .close');
+    check('Old browsers without <dialog> open and close the book', !(await old.evaluate(() => document.getElementById('bookDialog').open)) && (await old.textContent('#readCount')).startsWith('1 '));
+    await old.click('#account');
+    await old.fill('#username', 'tableta');
+    await old.fill('#password', 'regreso1');
+    await old.click('#loginForm button[value=register]');
+    await old.waitForFunction(() => document.getElementById('accountLabel').textContent === 'tableta');
+    check('Old browsers can create an account', oldErrors.length === 0);
+    // Sintaxis que entienden Safari 12.2+ y Chrome 73+ (sin ?. ni ??): si no, en esos equipos no anda ningún clic.
+    const acorn = require('acorn');
+    for (const f of ['app.js', 'decor.js']) acorn.parse(fs.readFileSync(path.join(root, 'biblioteca-el-regreso', f), 'utf8'), { ecmaVersion: 2019 });
+    check('Scripts run on older phones and tablets (ES2019)', true);
   } finally { await browser.close(); server.close(); }
 })().catch(e => { console.error(e); server.close(); process.exitCode = 1; });
