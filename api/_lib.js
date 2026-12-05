@@ -44,7 +44,7 @@ function missingDbMessage() {
 const memory = new Map();
 function memoryCommand([cmd, key, ...args]) {
   switch (cmd.toUpperCase()) {
-    case 'GET': return memory.has(key) ? memory.get(key) : null;
+    case 'GET': case 'GETEX': return memory.has(key) ? memory.get(key) : null;
     case 'SET': {
       if (args.includes('NX') && memory.has(key)) return null;
       memory.set(key, String(args[0])); return 'OK';
@@ -95,10 +95,12 @@ function bearer(req) {
   return match ? match[1] : null;
 }
 
-// Returns the logged-in username or throws 401.
+// Returns the logged-in username or throws 401. Each use renews the session for another SESSION_DAYS,
+// so whoever keeps coming back never has to log in again (GETEX reads and renews in one command).
 async function requireUser(req) {
   const token = bearer(req);
-  const name = token && await redis('GET', tokenKey(token));
+  const name = token && await redis('GETEX', tokenKey(token), 'EX', SESSION_DAYS * 86400)
+    .catch(error => { if (error instanceof HttpError) throw error; return redis('GET', tokenKey(token)); }); // Redis < 6.2
   if (!name) throw new HttpError(401, 'Tu sesión expiró. Volvé a entrar.');
   return name;
 }

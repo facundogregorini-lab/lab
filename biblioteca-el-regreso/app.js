@@ -405,6 +405,47 @@
   const minutes = s => Math.max(1, Math.round(words(s) / 200));
   const paragraphs = s => String(s || '').split(/\n\s*\n/).map(p => p.trim()).filter(Boolean).map(p => `<p>${esc(p)}</p>`).join('');
 
+  // ---------- Partes de un libro: cuentos, capítulos o cantos, cada uno con su resumen ----------
+  // Vienen de dos lados: las cargadas en data/resumenes/<id>.json y las que suma la familia (/api/partes).
+  const parts = { server: {}, tab: null, open: null, busy: null, toc: null, tocBusy: false };
+  const KIND_LABEL = { cuentos: 'Cuentos', relatos: 'Relatos', 'fábulas': 'Fábulas', cantos: 'Cantos', capitulos: 'Capítulos', partes: 'Partes' };
+  const foldTitle = t => fold(t).replace(/[^a-z0-9]+/g, ' ').trim();
+  function loadParts(id) {
+    if (parts.server[id]) return Promise.resolve(parts.server[id]);
+    return api('partes?libro=' + encodeURIComponent(id)).then(r => r.partes || []).catch(() => []).then(list => (parts.server[id] = list));
+  }
+  function partsOf(id, data) {
+    const pre = data && data.partes ? data.partes.lista.map((p, i) => ({ key: 'p' + i, t: p.t, r: p.r })) : [];
+    const seen = new Set(pre.map(p => foldTitle(p.t)));
+    const extra = (parts.server[id] || []).filter(p => !seen.has(foldTitle(p.t))).map(p => ({ ...p, key: p.id }));
+    const kinds = (parts.server[id] || []).map(p => p.k).filter(k => k && k !== 'partes');
+    const kind = data && data.partes ? data.partes.tipo : kinds[0] || 'partes';
+    return { list: pre.concat(extra), kind, label: KIND_LABEL[kind] || 'Partes' };
+  }
+  function partsHtml(b, info) {
+    const { list, label } = info;
+    const pending = p => parts.busy === p.id ? '<p class="ia-busy">🤖 Escribiendo el resumen…</p>'
+      : state.ia ? `<p class="muted small">Todavía no tiene resumen.</p><button type="button" class="ghost" data-part-ai="${p.id}">🤖 Escribir el resumen</button>`
+      : '<p class="muted small">El resumen se escribe cuando se active la IA de la biblioteca.</p>';
+    const toc = parts.toc && parts.toc.book === b.id ? parts.toc : null;
+    return `
+      <p class="read-time">${list.length ? `${list.length} ${label.toLowerCase()} · tocá uno para leer su resumen` : 'Sumá los cuentos o capítulos de este libro y tené un resumen de cada uno.'}</p>
+      ${list.length ? `<div class="parts">${list.map(p => `<details class="part" data-part="${p.key}" ${parts.open === p.key ? 'open' : ''}>
+        <summary><span>${esc(p.t)}</span><small>${p.r ? minutes(p.r) + ' min' : 'sin resumen'}</small></summary>
+        <div class="part-body">${p.r ? `<div class="summary">${paragraphs(p.r)}</div>${p.ai ? '<p class="muted small">🤖 Escrito por IA.</p>' : ''}` : pending(p)}
+          ${p.by ? `<p class="muted small">Lo sumó ${by(p)}${p.by === state.name ? ` · <button type="button" class="link" data-part-del="${p.id}">Quitar</button>` : ''}</p>` : ''}</div>
+      </details>`).join('')}</div>` : ''}
+      <form class="part-add" data-part-form>
+        <label>${list.length ? '¿Falta alguno?' : '¿Qué cuento o capítulo?'} <input name="t" maxlength="160" autocomplete="off" placeholder="Nombre del cuento o capítulo"></label>
+        <button class="primary" type="submit">${state.ia ? '＋ Pedir resumen' : '＋ Sumar'}</button>
+      </form>
+      ${state.ia ? `<label class="ghost btn-toc">📷 Sacarle una foto al índice<input type="file" accept="image/*" data-toc-file></label>` : ''}
+      ${parts.tocBusy ? '<p class="ia-busy">🤖 Leyendo el índice… (puede tardar un minuto)</p>' : ''}
+      ${toc ? `<div class="toc-review"><p><b>La IA leyó ${toc.titles.length} títulos.</b> Destildá los que estén mal o ya figuren.</p>
+        <ul>${toc.titles.map((t, i) => `<li><label class="check"><input type="checkbox" data-toc-take="${i}" ${toc.take[i] ? 'checked' : ''}> ${esc(t)}</label></li>`).join('')}</ul>
+        <button type="button" class="primary" data-toc-add>Sumar los tildados</button> <button type="button" class="link" data-toc-cancel>Cancelar</button></div>` : ''}`;
+  }
+
   // ---------- Vista previa al pasar el mouse ----------
   const peek = $('peek');
   let peekTimer, peekId = null;
@@ -462,6 +503,7 @@
   function openBook(id, push = true) {
     const b = books[id];
     if (!b) return;
+    if (state.current !== id) { parts.tab = null; parts.open = null; parts.toc = null; }
     state.current = id;
     renderBook(id);
     if (!dialog.open) dialog.showModal();
@@ -470,6 +512,7 @@
     { const el = bookEl(id); if (el) el.classList.add('open'); }
     if (push) history.replaceState(null, '', '#libro/' + id);
     loadSummary(id).then(() => { if (state.current === id && dialog.open) renderBook(id, true); });
+    loadParts(id).then(() => { if (state.current === id && dialog.open) renderBook(id, true); });
   }
   function renderBook(id, keepScroll) {
     const b = books[id], cat = categories[b.c], mark = state.marks[id];
@@ -484,6 +527,8 @@
     else if (data && data[state.len]) sum = `<p class="read-time">⏱ ${minutes(data[state.len])} min de lectura · ${words(data[state.len])} palabras${ai ? ' · 🤖 escrito por IA' : ''}</p><div class="summary">${paragraphs(data[state.len])}</div>`;
     else if (loading) sum = `<p class="read-time">Cargando resumen…</p><div class="summary">${paragraphs(b.l || b.m || b.r)}</div>`;
     else sum = `<div class="summary">${paragraphs(b.l || b.m || b.r)}</div><p class="muted small">El resumen ampliado de este libro está en preparación.</p>`;
+    const info = partsOf(id, data);
+    if (parts.tab === 'partes') sum = partsHtml(b, info);
     const fixes = (b.fix || []).slice().reverse();
     body.innerHTML = `
       <div class="sheet-bar"><button type="button" class="close" data-close aria-label="Cerrar">×</button><span class="grab" aria-hidden="true"></span></div>
@@ -501,13 +546,14 @@
           ${fixes.length ? `<div class="note fixed">${fixes.map(f => `<p>✏️ <b>Corregido por ${by(f)}</b>${f.title || f.author ? `: antes figuraba como «${esc((base[id] || {}).t)}» de ${esc((base[id] || {}).a)}` : ''}.${f.ai ? ` 🤖 La IA leyó «${esc(f.ai.title)}»${f.ai.author ? ' de ' + esc(f.ai.author) : ''}${f.ai.confident ? '' : ' (no está segura)'}.` : ''}${f.note ? ` «${esc(f.note)}»` : ''}${f.photo ? ` <button type="button" class="link" data-show-photo="${f.id}">Ver foto</button>` : ''}${f.by === state.name ? ` · <button type="button" class="link" data-del-aporte="${f.id}">Deshacer</button>` : ''}</p>`).join('')}<div class="fix-photo" id="fixPhoto"></div></div>` : ''}
           ${b.moved ? `<p class="note">↪ Lo cambió de estante ${by(b.moved)}, con una foto.</p>` : ''}
           ${b.dup ? `<p class="note">📚 Hay otro ejemplar en la biblioteca: <button type="button" class="link" data-open="${b.dup}">ver dónde está</button>.</p>` : ''}
-          ${b.nuevo && !data ? '' : `<div class="seg seg-small" role="group" aria-label="Resumen">${Object.entries(LEN).map(([k, v]) => `<button type="button" data-len="${k}" aria-pressed="${k === state.len}">${v}<small>${k === 'corto' ? '2 min' : '7 min'}</small></button>`).join('')}</div>`}
+          ${b.nuevo && !data && parts.tab !== 'partes' ? '' : `<div class="seg seg-small" role="group" aria-label="Resumen">${b.nuevo && !data ? '' : Object.entries(LEN).map(([k, v]) => `<button type="button" data-len="${k}" aria-pressed="${!parts.tab && k === state.len}">${v}<small>${k === 'corto' ? '2 min' : '7 min'}</small></button>`).join('')}${info.list.length || parts.tab ? `<button type="button" data-tab="partes" aria-pressed="${parts.tab === 'partes'}">${info.list.length ? info.label : 'Cuentos o capítulos'}<small>${info.list.length || ''}</small></button>` : ''}</div>`}
           ${sum}
           <div class="status" role="group" aria-label="Tu lectura">${Object.entries(STATUS).map(([k, s]) => `<button type="button" class="st st-btn-${k}" data-mark="${k}" aria-pressed="${mark === k}"><span>${s.icon}</span> ${s.label}</button>`).join('')}</div>
           <p class="muted small">${state.token ? `Marcando como <b>${esc(state.name)}</b>.` : 'Tus marcas se guardan en este navegador. <button type="button" class="link" data-login>Entrá</button> para tenerlas en todos lados.'}</p>
           ${who ? `<div class="readers">${who}</div>` : ''}
           <div class="tools">
             ${b.q > 1 ? '' : '<button type="button" class="ghost" data-fix>📷 Rectificar</button>'}
+            ${info.list.length || parts.tab ? '' : '<button type="button" class="ghost" data-tab="partes">📑 Cuentos o capítulos</button>'}
             ${b.nuevo && b.aporte.by === state.name ? `<button type="button" class="ghost" data-del-aporte="${b.aporte.id}">Quitar de la biblioteca</button>` : ''}
             <a class="ghost" href="https://www.google.com/search?tbm=bks&q=${encodeURIComponent(b.t + ' ' + b.a)}" target="_blank" rel="noopener">Buscar el libro ↗</a>
           </div>
@@ -526,7 +572,22 @@
   dialog.addEventListener('click', e => {
     if (e.target === dialog || e.target.closest('[data-close]')) return dialog.close();
     const len = e.target.closest('[data-len]');
-    if (len) { state.len = len.dataset.len; store.set('biblio:len2', state.len); renderBook(state.current, true); return; }
+    if (len) { parts.tab = null; state.len = len.dataset.len; store.set('biblio:len2', state.len); renderBook(state.current, true); return; }
+    if (e.target.closest('[data-tab]')) { parts.tab = 'partes'; renderBook(state.current, true); return; }
+    const ai = e.target.closest('[data-part-ai]');
+    if (ai) return summarizePart(ai.dataset.partAi);
+    const pdel = e.target.closest('[data-part-del]');
+    if (pdel && confirm('¿Quitar esta parte? Se borra para todos.')) return partsCall({ action: 'delete', id: pdel.dataset.partDel });
+    const take = e.target.closest('[data-toc-take]');
+    if (take && parts.toc) { parts.toc.take[take.dataset.tocTake] = take.checked; return; }
+    if (e.target.closest('[data-toc-cancel]')) { parts.toc = null; renderBook(state.current, true); return; }
+    if (e.target.closest('[data-toc-add]') && parts.toc) {
+      const titles = parts.toc.titles.filter((t, i) => parts.toc.take[i]), kind = parts.toc.kind;
+      parts.toc = null;
+      if (titles.length) addParts(titles, kind);
+      else renderBook(state.current, true);
+      return;
+    }
     const open = e.target.closest('[data-open]');
     if (open) {
       const b = books[open.dataset.open];
@@ -542,6 +603,64 @@
     if (show) loadPhoto(show.dataset.showPhoto).then(src => { if (src) $('fixPhoto').innerHTML = `<img src="${src}" alt="Foto de la corrección">`; });
     const del = e.target.closest('[data-del-aporte]');
     if (del && confirm('¿Seguro? Se borra para todos.')) removeAporte(del.dataset.delAporte);
+  });
+  // Partes: abrir y cerrar cada cuento, sumar uno por nombre o leer la foto del índice.
+  dialog.addEventListener('toggle', e => {
+    const d = e.target.closest && e.target.closest('details[data-part]');
+    if (d && d.open) parts.open = d.dataset.part; else if (d && parts.open === d.dataset.part) parts.open = null;
+  }, true);
+  const needLogin = () => { if (state.token) return false; dialog.close(); openLogin('Entrá con tu cuenta para sumar cuentos o capítulos.'); return true; };
+  async function partsCall(payload) {
+    const id = state.current;
+    try {
+      const r = await api('partes', { libro: id, ...payload });
+      if (r.partes) parts.server[id] = r.partes;
+      return r;
+    } catch (err) { toast(err.message); return null; }
+    finally { if (state.current === id && dialog.open) renderBook(id, true); }
+  }
+  async function addParts(titles, kind) {
+    if (needLogin()) return;
+    const b = books[state.current];
+    const r = await partsCall({ action: 'add', titles, kind });
+    if (!r) return;
+    if (!r.added.length) return toast('Ya estaba en la lista.');
+    toast(r.added.length === 1 ? `Sumado: «${r.added[0].t}».` : `Se sumaron ${r.added.length} ${partsOf(b.id, summaries[b.id]).label.toLowerCase()}.`);
+    if (r.added.length === 1) { parts.open = r.added[0].id; if (state.ia) summarizePart(r.added[0].id); }
+  }
+  async function summarizePart(pid) {
+    if (needLogin() || parts.busy) return;
+    const id = state.current, b = books[id];
+    parts.busy = pid; parts.open = pid; renderBook(id, true);
+    try {
+      const r = await api('partes', { action: 'resumir', libro: id, id: pid, book: b.t, author: b.a, kind: partsOf(id, summaries[id]).kind });
+      parts.server[id] = (parts.server[id] || []).map(p => p.id === pid ? r.parte : p);
+    } catch (err) { toast(err.message); }
+    parts.busy = null;
+    if (state.current === id && dialog.open) renderBook(id, true);
+  }
+  dialog.addEventListener('submit', e => {
+    const f = e.target.closest('[data-part-form]');
+    if (!f) return;
+    e.preventDefault();
+    const t = f.elements.t.value.trim();
+    if (!t) return f.elements.t.focus();
+    const info = partsOf(state.current, summaries[state.current]);
+    addParts([t], info.kind !== 'partes' ? info.kind : /^cap[ií]tulo/i.test(t) ? 'capitulos' : 'partes');
+  });
+  dialog.addEventListener('change', async e => {
+    const input = e.target.closest('[data-toc-file]');
+    if (!input || !input.files[0] || needLogin()) return;
+    const id = state.current, b = books[id];
+    parts.tocBusy = true; renderBook(id, true);
+    try {
+      const photo = await readPhoto(input.files[0], 1568);
+      const r = await api('partes', { action: 'indice', libro: id, photo: photo.data, book: b.t });
+      if (!r.titles.length) toast('No se pudo leer ningún título. Probá con más luz y la página derecha.');
+      else parts.toc = { book: id, kind: r.kind, titles: r.titles, take: r.titles.map(() => true) };
+    } catch (err) { toast(err.message); }
+    parts.tocBusy = false;
+    if (state.current === id && dialog.open) renderBook(id, true);
   });
   dialog.addEventListener('keydown', e => {
     if (e.target.closest('input,select,textarea')) return;
