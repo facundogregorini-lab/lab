@@ -181,5 +181,16 @@
 <script src="data/b5.js"></script>
 <script src="decor.js"></script>
 <script src="app.js"></script>
+<script>
+// Si app.js no pudo arrancar (navegador muy viejo), se avisa en vez de dejar la página sin responder.
+window.addEventListener('load', function () {
+  if (typeof window.biblioDebug === 'function') return;
+  var d = document.createElement('div');
+  d.className = 'old-browser';
+  d.setAttribute('role', 'alert');
+  d.innerHTML = '<b>La biblioteca no pudo cargar en este navegador.</b> Probá actualizar el sistema del teléfono o tableta, o abrila con Chrome actualizado.';
+  document.body.insertBefore(d, document.body.firstChild);
+});
+</script>
 </body>
 </html>

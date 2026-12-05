@@ -2,8 +2,8 @@
 (function () {
   const { books, shelves, categories, bookcases } = BIBLIO;
   const $ = id => document.getElementById(id);
-  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-  const fold = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const fold = s => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
   const store = {
     get(key, fallback) { try { const v = localStorage.getItem(key); return v === null ? fallback : JSON.parse(v); } catch { return fallback; } },
     set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch { return false; } },
@@ -18,6 +18,32 @@
   const LEN = { corto: 'Resumen corto', largo: 'Resumen' };
   const touch = matchMedia('(hover: none)').matches;
   const mobile = () => innerWidth <= 720;
+
+  // Navegadores sin <dialog> (Safari/iOS antes de 15.4): se abren y cierran a mano, con un fondo oscuro aparte.
+  if (typeof HTMLDialogElement !== 'function') {
+    document.documentElement.classList.add('no-dialog');
+    const shade = document.createElement('div');
+    shade.className = 'dialog-shade'; shade.hidden = true;
+    document.body.appendChild(shade);
+    const openOnes = () => document.querySelectorAll('dialog[open]');
+    for (const d of document.querySelectorAll('dialog')) {
+      d.showModal = d.show = function () { if (!this.open) { this.setAttribute('open', ''); shade.hidden = false; } };
+      d.close = function (value) {
+        if (!this.hasAttribute('open')) return;
+        if (value !== undefined) this.returnValue = value;
+        this.removeAttribute('open');
+        shade.hidden = openOnes().length === 0;
+        this.dispatchEvent(new Event('close'));
+      };
+      Object.defineProperty(d, 'open', { get() { return this.hasAttribute('open'); }, set(v) { if (v) this.setAttribute('open', ''); else this.removeAttribute('open'); } });
+      d.addEventListener('submit', e => { if (e.target.getAttribute('method') === 'dialog' && !e.defaultPrevented) { e.preventDefault(); d.close(); } });
+    }
+    shade.addEventListener('click', () => { const all = openOnes(); if (all.length) all[all.length - 1].close(); });
+    addEventListener('keydown', e => { const all = openOnes(); if (e.key === 'Escape' && all.length) all[all.length - 1].close(); });
+  }
+  // Botón con el que se envió un formulario (e.submitter no existe en Safari viejo).
+  let lastSubmit = null;
+  document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('button[type=submit], button:not([type])'); if (b && b.form) lastSubmit = b; }, true);
 
   // Libros originales, antes de aplicar correcciones de la familia.
   const base = {};
@@ -55,7 +81,7 @@
         if (a.title) b.t = a.title;
         if (a.author) b.a = a.author;
         if (a.title || a.author) b.q = 1;
-        if (a.ai?.summary && (a.title || a.author)) b.aiSummary = a.id;
+        if (a.ai && a.ai.summary && (a.title || a.author)) b.aiSummary = a.id;
       }
     }
     order = [];
@@ -63,7 +89,7 @@
       let place = 0;
       for (const item of shelf.items) if (item.id) { const b = books[item.id]; Object.assign(b, { bookcase: shelf.bookcase, shelf: shelf.n, place: ++place, index: order.length }); order.push(b); }
     }
-    for (const b of order) b.search = fold([b.t, b.a, base[b.id]?.t, categories[b.c]?.name, b.y].join(' '));
+    for (const b of order) b.search = fold([b.t, b.a, (base[b.id] || {}).t, (categories[b.c] || {}).name, b.y].join(' '));
   }
   // Una foto de estante revisada: el estante queda con el orden indicado; los libros que vinieron de otro estante salen de allá.
   function applyShelf(a) {
@@ -83,7 +109,7 @@
     for (const id of a.removed) if (books[id]) { books[id].retirado = a; state.retirados.push(books[id]); }
   }
   function newBook(a) {
-    const color = a.color || shade(categories[a.category]?.color || '#8a6d4a', -.25);
+    const color = a.color || shade((categories[a.category] || {}).color || '#8a6d4a', -.25);
     return {
       id: 'n-' + a.id, t: a.title, a: a.author || 'Autor por completar', c: a.category, y: a.year, q: 1,
       s: [color, luminance(color) > .55 ? '#1d1d1d' : '#f6efe2', .9, 26, 'band', luminance(color) > .55 ? '#1d1d1d' : '#f6efe2', 'serif'],
@@ -323,7 +349,7 @@
     const hint = $('shelfHint');
     if (!active) hint.textContent = touch ? 'Tocá un lomo para abrir el libro. Deslizá de costado para recorrer los estantes.' : 'Pasá el mouse por un lomo para ver de qué se trata. Hacé clic para abrirlo.';
     else {
-      const here = hits[state.view] ?? 0, other = state.view === 'A' ? 'B' : 'A';
+      const here = hits[state.view] || 0, other = state.view === 'A' ? 'B' : 'A';
       hint.innerHTML = `${here === 1 ? '1 libro coincide' : here + ' libros coinciden'} en esta biblioteca.` +
         (hits[other] ? ` <button type="button" class="link" data-go="${other}">${hits[other]} en la ${other === 'A' ? 'Biblioteca I' : 'Biblioteca II'} →</button>` : '') +
         ` <button type="button" class="link" data-clear>Limpiar filtros</button>`;
@@ -367,13 +393,13 @@
   // ---------- Resúmenes (se cargan al abrir cada libro) ----------
   const summaries = {};
   // Si la IA escribió un resumen para un libro nuevo o corregido, ese manda sobre el archivo.
-  const aiSource = b => b?.nuevo ? (b.aporte.ai?.summary ? b.aporte.id : null) : b?.aiSummary || null;
+  const aiSource = b => !b ? null : b.nuevo ? (b.aporte.ai && b.aporte.ai.summary ? b.aporte.id : null) : b.aiSummary || null;
   function loadSummary(id) {
     const b = books[id], ai = aiSource(b), key = ai ? 'ai:' + ai : id;
     if (!b || (b.nuevo && !ai)) return Promise.resolve(null);
     if (summaries[key] !== undefined) return Promise.resolve(summaries[key]);
     const url = ai ? '/api/ia?resumen=' + ai : 'data/resumenes/' + id + '.json';
-    return summaries[key] = fetch(url).then(r => r.ok ? r.json() : null).catch(() => null).then(j => (summaries[key] = j?.corto ? j : false));
+    return summaries[key] = fetch(url).then(r => r.ok ? r.json() : null).catch(() => null).then(j => (summaries[key] = j && j.corto ? j : false));
   }
   const words = s => String(s || '').trim().split(/\s+/).filter(Boolean).length;
   const minutes = s => Math.max(1, Math.round(words(s) / 200));
@@ -441,28 +467,28 @@
     if (!dialog.open) dialog.showModal();
     $('bookBody').scrollTop = 0;
     for (const el of scroller.querySelectorAll('.book.open')) el.classList.remove('open');
-    bookEl(id)?.classList.add('open');
+    { const el = bookEl(id); if (el) el.classList.add('open'); }
     if (push) history.replaceState(null, '', '#libro/' + id);
     loadSummary(id).then(() => { if (state.current === id && dialog.open) renderBook(id, true); });
   }
   function renderBook(id, keepScroll) {
     const b = books[id], cat = categories[b.c], mark = state.marks[id];
     const [bg, fg, , , style = 'plain', ac = '#000', font = 'serif'] = b.s;
-    const readers = state.shared?.byBook?.[id];
-    const who = readers ? Object.entries(STATUS).filter(([k]) => readers[k]?.length).map(([k, s]) => `<p><b>${k === 'quiero' ? 'Lo quieren leer' : k === 'leido' ? 'Lo leyeron' : 'Lo están leyendo'}:</b> ${readers[k].map(esc).join(', ')}</p>`).join('') : '';
+    const readers = state.shared && state.shared.byBook && state.shared.byBook[id];
+    const who = readers ? Object.entries(STATUS).filter(([k]) => readers[k] && readers[k].length).map(([k, s]) => `<p><b>${k === 'quiero' ? 'Lo quieren leer' : k === 'leido' ? 'Lo leyeron' : 'Lo están leyendo'}:</b> ${readers[k].map(esc).join(', ')}</p>`).join('') : '';
     const prev = order[b.index - 1], next = order[b.index + 1];
     const body = $('bookBody'), scroll = body.scrollTop;
     const ai = aiSource(b), loaded = summaries[ai ? 'ai:' + ai : id], loading = loaded && typeof loaded.then === 'function', data = loaded && !loading ? loaded : null;
     let sum;
     if (b.nuevo && !data) sum = state.iaBusy === b.aporte.id ? '<p class="ia-busy">🤖 La IA está escribiendo el resumen…</p>' : b.aporte.note ? `<div class="summary">${paragraphs(b.aporte.note)}</div><p class="muted small">Nota de ${by(b.aporte)}. El resumen completo está pendiente.</p>` : `<p class="muted">Este libro lo sumó ${by(b.aporte)}. El resumen todavía está pendiente.</p>`;
-    else if (data?.[state.len]) sum = `<p class="read-time">⏱ ${minutes(data[state.len])} min de lectura · ${words(data[state.len])} palabras${ai ? ' · 🤖 escrito por IA' : ''}</p><div class="summary">${paragraphs(data[state.len])}</div>`;
+    else if (data && data[state.len]) sum = `<p class="read-time">⏱ ${minutes(data[state.len])} min de lectura · ${words(data[state.len])} palabras${ai ? ' · 🤖 escrito por IA' : ''}</p><div class="summary">${paragraphs(data[state.len])}</div>`;
     else if (loading) sum = `<p class="read-time">Cargando resumen…</p><div class="summary">${paragraphs(b.l || b.m || b.r)}</div>`;
     else sum = `<div class="summary">${paragraphs(b.l || b.m || b.r)}</div><p class="muted small">El resumen ampliado de este libro está en preparación.</p>`;
     const fixes = (b.fix || []).slice().reverse();
     body.innerHTML = `
       <div class="sheet-bar"><button type="button" class="close" data-close aria-label="Cerrar">×</button><span class="grab" aria-hidden="true"></span></div>
       <div class="detail">
-        <div class="cover-wrap">${b.aporte?.photo ? `<img class="cover-photo" data-photo="${b.aporte.id}" alt="Foto de ${esc(b.t)}">` : `<div class="cover st-${style} f-${font}" style="--bg:${bg};--fg:${fg};--ac:${ac}">
+        <div class="cover-wrap">${b.aporte && b.aporte.photo ? `<img class="cover-photo" data-photo="${b.aporte.id}" alt="Foto de ${esc(b.t)}">` : `<div class="cover st-${style} f-${font}" style="--bg:${bg};--fg:${fg};--ac:${ac}">
           <div class="cover-front"><span class="cover-a">${esc(b.a)}</span><span class="cover-t">${esc(b.t)}</span><span class="cover-orn"></span></div>
           <div class="cover-side bg"></div></div>`}</div>
         <div class="info">
@@ -472,7 +498,7 @@
           <p class="where">📍 ${where(b)}</p>
           ${b.fam ? '<p class="note fam">✒️ Escrito por un Gregorini: autor de la familia.</p>' : ''}
           ${b.q > 1 ? `<div class="note doubt"><p><b>${b.q === 3 ? 'Identificación dudosa' : 'Identificación probable'}.</b> El lomo no se lee completo en la foto. ¿Lo tenés a mano? Sacale una foto y corregilo.</p><button type="button" class="btn-fix" data-fix>📷 Rectificar con una foto</button></div>` : ''}
-          ${fixes.length ? `<div class="note fixed">${fixes.map(f => `<p>✏️ <b>Corregido por ${by(f)}</b>${f.title || f.author ? `: antes figuraba como «${esc(base[id]?.t)}» de ${esc(base[id]?.a)}` : ''}.${f.ai ? ` 🤖 La IA leyó «${esc(f.ai.title)}»${f.ai.author ? ' de ' + esc(f.ai.author) : ''}${f.ai.confident ? '' : ' (no está segura)'}.` : ''}${f.note ? ` «${esc(f.note)}»` : ''}${f.photo ? ` <button type="button" class="link" data-show-photo="${f.id}">Ver foto</button>` : ''}${f.by === state.name ? ` · <button type="button" class="link" data-del-aporte="${f.id}">Deshacer</button>` : ''}</p>`).join('')}<div class="fix-photo" id="fixPhoto"></div></div>` : ''}
+          ${fixes.length ? `<div class="note fixed">${fixes.map(f => `<p>✏️ <b>Corregido por ${by(f)}</b>${f.title || f.author ? `: antes figuraba como «${esc((base[id] || {}).t)}» de ${esc((base[id] || {}).a)}` : ''}.${f.ai ? ` 🤖 La IA leyó «${esc(f.ai.title)}»${f.ai.author ? ' de ' + esc(f.ai.author) : ''}${f.ai.confident ? '' : ' (no está segura)'}.` : ''}${f.note ? ` «${esc(f.note)}»` : ''}${f.photo ? ` <button type="button" class="link" data-show-photo="${f.id}">Ver foto</button>` : ''}${f.by === state.name ? ` · <button type="button" class="link" data-del-aporte="${f.id}">Deshacer</button>` : ''}</p>`).join('')}<div class="fix-photo" id="fixPhoto"></div></div>` : ''}
           ${b.moved ? `<p class="note">↪ Lo cambió de estante ${by(b.moved)}, con una foto.</p>` : ''}
           ${b.dup ? `<p class="note">📚 Hay otro ejemplar en la biblioteca: <button type="button" class="link" data-open="${b.dup}">ver dónde está</button>.</p>` : ''}
           ${b.nuevo && !data ? '' : `<div class="seg seg-small" role="group" aria-label="Resumen">${Object.entries(LEN).map(([k, v]) => `<button type="button" data-len="${k}" aria-pressed="${k === state.len}">${v}<small>${k === 'corto' ? '2 min' : '7 min'}</small></button>`).join('')}</div>`}
@@ -506,7 +532,7 @@
       const b = books[open.dataset.open];
       if ((state.view === 'A' || state.view === 'B') && b.bookcase !== state.view) setView(b.bookcase, false);
       openBook(b.id);
-      bookEl(b.id)?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
+      { const el = bookEl(b.id); if (el) el.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' }); }
     }
     const mark = e.target.closest('[data-mark]');
     if (mark) setMark(state.current, state.marks[state.current] === mark.dataset.mark ? null : mark.dataset.mark);
@@ -590,7 +616,7 @@
     } catch { const e = new Error('No hay conexión con el servidor.'); e.status = 0; throw e; }
     const j = await r.json().catch(() => null);
     if (r.status === 401 && state.token && path !== 'auth') signOut('Tu sesión expiró. Volvé a entrar.');
-    if (!r.ok || !j) { const e = new Error(j?.error || (r.status === 404 ? 'Las cuentas no están disponibles en este servidor.' : 'El servidor no respondió bien.')); e.status = r.status; throw e; }
+    if (!r.ok || !j) { const e = new Error((j && j.error) || (r.status === 404 ? 'Las cuentas no están disponibles en este servidor.' : 'El servidor no respondió bien.')); e.status = r.status; throw e; }
     return j;
   }
   async function loadShared() {
@@ -645,7 +671,7 @@
   $('logout').addEventListener('click', () => { loginDialog.close(); signOut('Saliste. Lo que marques ahora queda en este navegador.'); });
   loginDialog.addEventListener('close', () => { if (!state.token) afterLogin = null; });
   $('loginForm').addEventListener('submit', async e => {
-    const action = e.submitter?.value;
+    const action = (e.submitter || lastSubmit || {}).value;
     if (action === 'cancel') return;
     e.preventDefault();
     const form = e.target, buttons = form.querySelectorAll('button');
@@ -684,7 +710,7 @@
   function loadPhoto(id) {
     const local = store.get(LOCAL_APORTES, []).find(a => a.id === id);
     if (local) return Promise.resolve(local.photoData || null);
-    return photoCache[id] ??= api('aportes?foto=' + id).then(r => r.photo).catch(() => null);
+    return photoCache[id] = photoCache[id] || api('aportes?foto=' + id).then(r => r.photo).catch(() => null);
   }
   async function removeAporte(id) {
     const local = store.get(LOCAL_APORTES, []);
@@ -695,7 +721,7 @@
     }
     const was = state.aportes.find(a => a.id === id);
     state.aportes = state.aportes.filter(a => a.id !== id);
-    if (was?.type === 'new') { dialog.close(); state.current = null; }
+    if (was && was.type === 'new') { dialog.close(); state.current = null; }
     rebuild();
     toast('Listo, se deshizo.');
   }
@@ -848,7 +874,7 @@
   function renderShelfReview() {
     const p = shelfPlan, here = new Set(p.current), seen = new Set(p.spines.map(sp => sp.match).filter(Boolean));
     const missing = p.full ? p.current.filter(id => !seen.has(id)) : [];
-    p.missing = missing.map(id => ({ id, take: p.missing?.find(m => m.id === id)?.take ?? false }));
+    p.missing = missing.map(id => ({ id, take: Boolean(((p.missing || []).find(m => m.id === id) || {}).take) }));
     const kind = sp => !sp.match ? 'new' : here.has(sp.match) ? 'ok' : 'moved';
     const label = { ok: '✓ En su lugar', moved: '↪ Viene de otro estante', new: '＋ Libro nuevo' };
     const counts = { ok: 0, moved: 0, new: 0 };
@@ -935,7 +961,7 @@
     e.preventDefault();
     if (formDialog.dataset.type === 'shelf') return;
     const f = e.target, type = formDialog.dataset.type, bookId = formDialog.dataset.book;
-    const val = n => f.elements[n]?.value.trim() || '';
+    const val = n => (f.elements[n] ? f.elements[n].value.trim() : '') || '';
     const payload = { action: 'add', type, note: val('note') };
     if (type === 'fix') {
       const b = books[bookId];
@@ -949,7 +975,7 @@
     } else {
       if (!val('title')) return $('formError').textContent = 'Falta el título.';
       Object.assign(payload, { title: val('title'), author: val('author'), category: val('category'), year: /^-?\d{1,4}$/.test(val('year')) ? Number(val('year')) : null,
-        bookcase: val('place')[0], shelf: Number(val('place')[1]), color: formPhoto?.color || null });
+        bookcase: val('place')[0], shelf: Number(val('place')[1]), color: (formPhoto && formPhoto.color) || null });
     }
     if (formPhoto) payload.photo = formPhoto.data;
     const button = f.querySelector('[type=submit]');
@@ -968,12 +994,12 @@
       if (state.ia && state.server !== false && (aporte.photo || type === 'new')) runIA(aporte.id);
       if (type === 'new') {
         const id = 'n-' + aporte.id;
-        if (f.elements.read?.checked) setMark(id, 'leido');
+        if (f.elements.read && f.elements.read.checked) setMark(id, 'leido');
         setView(books[id].bookcase);
         const el = bookEl(id);
-        el?.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' });
-        el?.classList.add('pick');
-        setTimeout(() => { el?.classList.remove('pick'); openBook(id); }, 1000);
+        if (el) el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' });
+        if (el) el.classList.add('pick');
+        setTimeout(() => { if (el) el.classList.remove('pick'); openBook(id); }, 1000);
         toast('¡Libro sumado a la biblioteca!');
       } else { openBook(bookId); toast('¡Gracias! La corrección quedó guardada.'); }
     } catch (err) {
@@ -986,7 +1012,7 @@
   function renderCatalog() {
     const sort = $('sort').value;
     const list = order.filter(matches);
-    const key = { t: b => fold(b.t), a: b => fold(b.a.split(' ').slice(-1)[0] + b.a), c: b => categories[b.c].name + fold(b.t), y: b => b.y ?? 9999, n: b => -(b.aporte?.date || 0) };
+    const key = { t: b => fold(b.t), a: b => fold(b.a.split(' ').slice(-1)[0] + b.a), c: b => categories[b.c].name + fold(b.t), y: b => b.y == null ? 9999 : b.y, n: b => -((b.aporte && b.aporte.date) || 0) };
     if (key[sort]) list.sort((a, b) => { const x = key[sort](a), y = key[sort](b); return x < y ? -1 : x > y ? 1 : a.index - b.index; });
     $('catalogCount').textContent = `${list.length} ${list.length === 1 ? 'libro' : 'libros'}${filtering() ? ' con estos filtros' : ' en total'}`;
     $('catalog').innerHTML = list.map(b => {
@@ -1008,7 +1034,7 @@
     const read = countRead(), c = s => Object.keys(state.marks).filter(id => state.marks[id] === s && books[id]).length;
     const byCat = {}, authors = {};
     for (const b of order) {
-      const x = byCat[b.c] ??= { n: 0, read: 0 };
+      const x = byCat[b.c] = byCat[b.c] || { n: 0, read: 0 };
       x.n++; if (state.marks[b.id] === 'leido') x.read++;
       for (const a of b.a.split(/\s*[,&]\s*|\s+y\s+/)) if (a && !/varios|por confirmar|por completar/i.test(a)) authors[a] = (authors[a] || 0) + 1;
     }
@@ -1016,7 +1042,7 @@
     const max = Math.max(...Object.values(byCat).map(x => x.n));
     const doubt = order.filter(b => b.q > 1);
     const oldest = order.filter(b => b.y).sort((a, b) => a.y - b.y)[0];
-    const readers = state.shared?.readers || [];
+    const readers = (state.shared && state.shared.readers) || [];
     const recent = state.aportes.slice().sort((a, b) => b.date - a.date).slice(0, 8);
     $('viewStats').innerHTML = `
       <div class="stat-cards">
@@ -1039,9 +1065,9 @@
         <section class="panel"><h3>Últimos aportes</h3>${recent.length ? `<ul class="doubt">${recent.map(a => {
           if (a.type === 'shelf') return `<li>📷 <button type="button" class="link" data-shelf-go="${a.bookcase}">${shelfName(a.bookcase + a.shelf)}</button> <span class="muted">${a.pending ? 'foto pendiente de procesar' : 'actualizado'} por ${by(a)}</span></li>`;
           const id = a.type === 'new' ? 'n-' + a.id : a.bookId;
-          return `<li>${a.type === 'new' ? '＋' : '✏️'} <button type="button" class="link" data-open-book="${id}">${esc(books[id]?.t || a.title)}</button> <span class="muted">${a.type === 'new' ? 'sumado' : 'corregido'} por ${by(a)}</span></li>`;
+          return `<li>${a.type === 'new' ? '＋' : '✏️'} <button type="button" class="link" data-open-book="${id}">${esc((books[id] && books[id].t) || a.title)}</button> <span class="muted">${a.type === 'new' ? 'sumado' : 'corregido'} por ${by(a)}</span></li>`;
         }).join('')}</ul>` : '<p class="muted">Todavía nadie sumó ni corrigió libros.</p>'}<div class="tools"><button type="button" class="ghost" data-new-book>＋ Sumar un libro nuevo</button><button type="button" class="ghost" data-shelf-photo>📷 Actualizar un estante</button></div></section>
-        ${state.retirados?.length ? `<section class="panel"><h3>Ya no están <small>${state.retirados.length}</small></h3><ul class="doubt">${state.retirados.map(b => `<li>${esc(b.t)} <span class="muted">${esc(b.a)} · sacado por ${by(b.retirado)}</span></li>`).join('')}</ul></section>` : ''}
+        ${state.retirados && state.retirados.length ? `<section class="panel"><h3>Ya no están <small>${state.retirados.length}</small></h3><ul class="doubt">${state.retirados.map(b => `<li>${esc(b.t)} <span class="muted">${esc(b.a)} · sacado por ${by(b.retirado)}</span></li>`).join('')}</ul></section>` : ''}
         <section class="panel"><h3>Por confirmar <small>${doubt.length}</small></h3><p class="muted small">Lomos que no se leen del todo en las fotos. Abrí uno y tocá <b>Rectificar con una foto</b>.</p><ul class="doubt">${doubt.map(b => `<li><button type="button" class="link" data-open-book="${b.id}">${esc(b.t)}</button> <span class="muted">${esc(b.a)}</span></li>`).join('')}</ul></section>
         <section class="panel"><h3>Autores con más libros</h3><ol class="authors">${topAuthors.map(([a, n]) => `<li><button type="button" class="link" data-author="${esc(a)}">${esc(a)}</button><span>${n}</span></li>`).join('')}</ol></section>
       </div>`;
