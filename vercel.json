@@ -22,6 +22,9 @@
     },
     "api/estante.js": {
       "maxDuration": 60
+    },
+    "api/partes.js": {
+      "maxDuration": 60
     }
   }
 }

@@ -559,3 +559,27 @@ body[data-view="room"] .toolbar, body[data-view="room"] .chips { display: none; 
 .intro[hidden] { display: none; }
 @media (max-width: 720px) { .no-dialog .sheet { height: 94vh; height: 94dvh; margin: auto 0 0; } }
 .old-browser { position: sticky; top: 0; z-index: 2000; padding: 14px 18px; background: #9b3b2f; color: #fff; font: 15px/1.4 Inter, system-ui, sans-serif; text-align: center; }
+
+/* ---------- Partes de un libro: cuentos, capítulos o cantos ---------- */
+.seg-small { flex-wrap: wrap; }
+.parts { margin: 4px 0 18px; border-top: 1px solid var(--line); }
+.part { border-bottom: 1px solid var(--line); }
+.part summary { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 12px 4px; cursor: pointer; list-style: none; font: 600 19px/1.3 "Cormorant Garamond", Georgia, serif; }
+.part summary::-webkit-details-marker { display: none; }
+.part summary::before { content: "▸"; color: var(--accent); font-size: 14px; margin-right: 2px; transition: transform .15s; }
+.part[open] summary::before { transform: rotate(90deg); }
+.part summary span { flex: 1; }
+.part summary small { font: 600 12px/1 Inter, system-ui, sans-serif; color: var(--muted); white-space: nowrap; }
+.part-body { padding: 0 4px 14px 22px; }
+.part-body .summary { font-size: 18px; margin-bottom: 8px; }
+.part-body .summary p:first-child::first-letter { font-size: inherit; float: none; margin: 0; color: inherit; font-weight: inherit; }
+.part-add { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin: 6px 0 10px; }
+.part-add label { flex: 1 1 220px; display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.part-add input { font: inherit; font-size: 16px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); }
+.btn-toc { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; margin-bottom: 10px; }
+.btn-toc input { display: none; }
+.toc-review { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin: 6px 0 14px; }
+.toc-review ul { list-style: none; padding: 0; margin: 8px 0 12px; max-height: 320px; overflow: auto; }
+.toc-review li { padding: 4px 0; }
+.part-add .primary, .toc-review .primary { border: 0; background: var(--accent); color: #fff; border-radius: 10px; padding: 10px 16px; font-weight: 700; font-size: 15px; }
+.part-add .primary:disabled { opacity: .6; }

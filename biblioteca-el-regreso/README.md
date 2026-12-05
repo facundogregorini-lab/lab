@@ -11,6 +11,7 @@ La biblioteca del campo El Regreso, recreada libro por libro a partir de fotos d
 - **Leído / Leyendo / Quiero leerlo**: cada libro marcado muestra un señalador de color que asoma por arriba del lomo. Un contador arriba muestra cuántos se leyeron.
 - **Cuentas**: se entra con la misma cuenta de los otros proyectos del Lab (`/api/auth`). Las marcas se guardan en `/api/biblioteca`, y en **Estadísticas** y en cada ficha se ve qué leyó cada persona de la familia. Sin cuenta (o donde no hay API, como GitHub Pages) las marcas quedan en el navegador; al entrar se suman a la cuenta.
 - **¿Qué leo?** elige al azar un libro no leído, respetando los filtros.
+- **Cuentos, capítulos y cantos**: en las antologías y en los clásicos divididos en partes, la ficha suma una pestaña (por ejemplo **Cuentos 8**) con un índice desplegable y un resumen de cada parte. Diez libros ya los traen cargados (en `partes` dentro de `data/resumenes/<id>.json`). En cualquier libro, la familia puede sumar un cuento o capítulo por su nombre, o sacarle una foto al índice; con la IA activada, cada parte recibe su resumen. Lo que suma la familia se guarda en `/api/partes` y lo ven todos.
 - **Catálogo** en lista ordenable, **Estadísticas** y las **Fotos** originales.
 - Cada libro tiene su link: `#libro/montecristo`.
 

@@ -126,4 +126,71 @@ async function analyzeShelf({ photo, catalog, shelfIds }) {
   return { spines: data.spines, model: response.model, usage: response.usage };
 }
 
-module.exports = { analyze, analyzeShelf, enabled, MODEL };
+// ---------- Partes de un libro: resumen de un cuento o capítulo, y lectura de la foto del índice ----------
+const PART_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['known', 'title', 'resumen'],
+  properties: {
+    known: { type: 'boolean', description: 'true solo si sabés con seguridad de qué trata esa parte de ese libro.' },
+    title: { type: 'string', description: 'Nombre correcto de la parte en español (por ejemplo, el título del cuento).' },
+    resumen: { type: 'string', description: 'Resumen de 110 a 180 palabras, uno o dos párrafos separados por una línea en blanco. Vacío si known es false.' },
+  },
+};
+const PART_SYSTEM = `Escribís resúmenes de partes de libros (un cuento de una antología, un capítulo, un canto) para la biblioteca de una familia argentina.
+Español rioplatense neutro, cálido y claro, sin markdown ni listas. 110 a 180 palabras: de qué trata esa parte, sus personajes o ideas centrales y por qué vale la pena.
+No reveles el giro final de cuentos de misterio, terror o policiales.
+Precisión ante todo: si no reconocés esa parte en ese libro con seguridad, poné known=false y dejá el resumen vacío. Nunca inventes una trama.`;
+
+// input: { book, author, part, kind }
+async function summarizePart(input) {
+  if (process.env.BIBLIO_IA_FAKE === '1') return { known: true, title: input.part, resumen: `Resumen de prueba de «${input.part}», generado sin conexión a la IA.`, model: 'fake', usage: null };
+  const client = new Anthropic();
+  const response = await client.messages.create({
+    model: MODEL,
+    max_tokens: 4000,
+    system: [{ type: 'text', text: PART_SYSTEM }],
+    output_config: { effort: 'low', format: { type: 'json_schema', schema: PART_SCHEMA } },
+    messages: [{ role: 'user', content: `Libro: ${input.book}\nAutor: ${input.author || '(sin dato)'}\n${input.kind === 'capitulos' ? 'Capítulo' : 'Parte'}: ${input.part}` }],
+  });
+  if (response.stop_reason === 'refusal') throw new Error('La IA no pudo resumir esa parte.');
+  if (response.stop_reason === 'max_tokens') throw new Error('La respuesta de la IA quedó cortada.');
+  const data = JSON.parse(response.content.filter(b => b.type === 'text').map(b => b.text).join(''));
+  return { ...data, model: response.model, usage: response.usage };
+}
+
+const TOC_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['kind', 'titles'],
+  properties: {
+    kind: { type: 'string', enum: ['cuentos', 'capitulos', 'partes'], description: 'cuentos si es una antología de relatos; capitulos si es una obra dividida en capítulos.' },
+    titles: { type: 'array', items: { type: 'string' }, description: 'Títulos del índice, en orden, sin números de página.' },
+  },
+};
+const TOC_SYSTEM = `Leés la foto del índice de un libro. Devolvé los títulos de los cuentos, capítulos o partes en el orden en que aparecen.
+Sacá los números de página y la numeración decorativa, pero conservá "Capítulo 3", "Canto II" o similares si son el único título.
+Ignorá prólogos, notas, bibliografía e índices propios. No inventes títulos: si una línea no se lee, salteala.`;
+
+async function readToc({ photo, book }) {
+  const match = /^data:(image\/(?:jpeg|webp));base64,(.+)$/.exec(photo || '');
+  if (!match) throw new Error('Falta la foto del índice.');
+  if (process.env.BIBLIO_IA_FAKE === '1') return { kind: 'cuentos', titles: ['El sastrecillo valiente', 'Los músicos de Bremen'], model: 'fake', usage: null };
+  const client = new Anthropic();
+  const response = await client.messages.create({
+    model: MODEL,
+    max_tokens: 6000,
+    system: [{ type: 'text', text: TOC_SYSTEM }],
+    output_config: { effort: 'low', format: { type: 'json_schema', schema: TOC_SCHEMA } },
+    messages: [{ role: 'user', content: [
+      { type: 'image', source: { type: 'base64', media_type: match[1], data: match[2] } },
+      { type: 'text', text: `Índice del libro «${book}».` },
+    ] }],
+  });
+  if (response.stop_reason === 'refusal') throw new Error('La IA no pudo leer la foto.');
+  if (response.stop_reason === 'max_tokens') throw new Error('La respuesta de la IA quedó cortada: probá con una foto de una sola página.');
+  const data = JSON.parse(response.content.filter(b => b.type === 'text').map(b => b.text).join(''));
+  return { ...data, model: response.model, usage: response.usage };
+}
+
+module.exports = { analyze, analyzeShelf, summarizePart, readToc, enabled, MODEL };
