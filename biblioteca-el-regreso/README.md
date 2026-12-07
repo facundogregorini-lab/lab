@@ -23,6 +23,14 @@ Cada archivo de `data/` es un estante, en orden (`a1.js` es el de arriba de la B
 
 `node tests/biblioteca.cjs` (incluido en `npm test`) levanta el sitio con la API en memoria y prueba lomos, vista previa, ficha, marcas, búsqueda, categorías, estadísticas, cuenta y celular.
 
-## Entrada y sala
+## Elegir un libro en tres pasos
 
-Al abrir la página (sin un link a un libro) aparece una entrada a pantalla completa. Si existe `assets/video/entrada.mp4` (o `.webm`), se reproduce en loop y sin sonido, con un botón para activarlo; si no, hace un recorrido lento por las fotos reales. "Entrar a la biblioteca" lleva a **la sala**, con las dos bibliotecas; al tocar una, la cámara se acerca hasta ella. La entrada se muestra una vez por sesión.
+1. **Bibliotecas** (`#room`): la página abre directo en la sala, con los dos muebles dibujados. Se toca uno.
+2. **Estantes** (`#A`, `#B`): el mueble entero entra en la pantalla y cada estante es un botón grande, con su número, cuántos libros tiene y sus categorías principales. Si hay una búsqueda o un filtro, cada estante dice cuántos coinciden.
+3. **Un estante** (`#A3`): solo ese estante, con los lomos grandes. Se puede ver como **Lomos** o como **Lista**, pasar al estante anterior o siguiente, y con el botón de la cámara (a la derecha) sacarle una foto para actualizarlo.
+
+La ficha de un libro se abre desde el estante y, al cerrarla, se vuelve al mismo estante. La búsqueda, "¿Qué leo?" y los links a un libro llevan directo a su estante.
+
+## Borrar un libro
+
+En la ficha, **🗑 Borrar** saca el libro de la biblioteca para toda la familia (hace falta tener cuenta). Queda anotado en *Datos → Ya no están*, desde donde quien lo borró puede deshacerlo.

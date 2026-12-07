@@ -35,7 +35,7 @@ module.exports = handler(async req => {
   }
   if (data.action !== 'add') throw new HttpError(400, 'Acción desconocida.');
 
-  const type = ['fix', 'shelf'].includes(data.type) ? data.type : 'new';
+  const type = ['fix', 'shelf', 'remove'].includes(data.type) ? data.type : 'new';
   const entry = {
     id: crypto.randomBytes(6).toString('hex'), type, by: name, date: Date.now(),
     title: text(data.title, 160), author: text(data.author, 120), note: text(data.note, 2000),
@@ -48,6 +48,10 @@ module.exports = handler(async req => {
     entry.removed = ids(data.removed);
     entry.pending = !entry.order.length;
     if (entry.pending && !data.photo) throw new HttpError(400, 'Falta la foto del estante.');
+  } else if (type === 'remove') {
+    // Sacar un libro de la biblioteca (lo regalaron, se perdió, estaba repetido...).
+    entry.bookId = text(data.bookId, 48);
+    if (!/^[a-z0-9-]{1,48}$/.test(entry.bookId)) throw new HttpError(400, 'Libro inválido.');
   } else if (type === 'fix') {
     entry.bookId = text(data.bookId, 48);
     entry.originalTitle = text(data.originalTitle, 160);
