@@ -660,3 +660,54 @@ dialog::backdrop { background: rgba(25, 14, 6, .55); backdrop-filter: blur(3px);
 .case.choosing .pick-cam:hover, .case.choosing .pick-cam:focus-visible { transform: translateY(-50%) scale(1.1); }
 .pick-cam svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linejoin: round; }
 @media (max-width: 720px) { .back-bar { padding: 6px 12px; } .back-btn { font-size: 14px; } .case.choosing .pick-cam { width: 36px; height: 36px; } .pick-cam svg { width: 19px; height: 19px; } }
+
+/* ¿Qué falta?: la biblioteca contra los clásicos y los más vendidos */
+.faltan { max-width: 1100px; margin: 0 auto; padding: 0 16px 40px; }
+.listas { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin: 14px 0 18px; }
+.lista-card { display: grid; gap: 6px; text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; color: var(--ink); box-shadow: 0 2px 6px rgba(60, 35, 15, .06); transition: transform .15s, border-color .15s; }
+.lista-card:hover { transform: translateY(-2px); border-color: var(--accent); }
+.lista-card b { font: 700 20px/1.15 "Cormorant Garamond", Georgia, serif; }
+.lc-icon { font-size: 26px; line-height: 1; }
+.lc-n { font-size: 14px; color: var(--muted); }
+.lc-n strong { color: var(--ink); font-size: 16px; }
+.lc-miss { font: 700 12px Inter, sans-serif; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+.fl-bar { display: block; height: 8px; border-radius: 4px; background: var(--card-2); overflow: hidden; }
+.fl-bar i { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, var(--leido), #6cbf7f); }
+.falta-mini { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
+.falta-mini .link { text-decoration: none; color: var(--ink); font-weight: 500; text-align: left; }
+.falta-mini .link:hover b { text-decoration: underline; }
+.faltan .back-bar { max-width: none; padding-left: 0; }
+.falta-head { display: flex; gap: 14px; align-items: center; margin: 6px 0 12px; }
+.falta-head h2 { margin: 0; font: 700 clamp(26px, 3.4vw, 34px)/1.1 "Cormorant Garamond", Georgia, serif; }
+.falta-head p { margin: 4px 0 0; }
+.falta-head .lc-icon { font-size: 38px; }
+.falta-sum { display: grid; gap: 10px; margin-bottom: 14px; }
+.falta-sum p { margin: 0; }
+.falta-sum .check { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.falta-sum .check input { width: 18px; height: 18px; }
+.falta-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.falta-item { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 12px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 10px 14px; }
+.falta-item.tiene { background: color-mix(in srgb, var(--leido) 8%, var(--card)); border-color: color-mix(in srgb, var(--leido) 35%, var(--line)); }
+.fi-n { font: 700 20px "Cormorant Garamond", Georgia, serif; color: var(--muted); text-align: center; }
+.fi-body { display: grid; gap: 2px; min-width: 0; }
+.fi-body b { font-size: 16px; }
+.fi-body .muted { font-size: 13px; }
+.fi-nota { font-size: 13px; color: var(--ink); opacity: .8; }
+.fi-act { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.fi-act .ghost { font-size: 13px; padding: 7px 11px; text-decoration: none; color: var(--ink); white-space: nowrap; }
+.ghost.ok { color: var(--leido); border-color: color-mix(in srgb, var(--leido) 45%, transparent); }
+.faltan .center { text-align: center; }
+@media (max-width: 720px) {
+  #faltaBtn { flex: 1; font-size: 15px; }
+  .faltan { padding: 0 12px 90px; }
+  .listas { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .lista-card { padding: 12px; }
+  .lista-card b { font-size: 17px; }
+  .falta-item { grid-template-columns: 30px minmax(0, 1fr); padding: 10px 12px; }
+  .fi-act { grid-column: 2; justify-content: flex-start; }
+}
+@media (max-width: 720px) {
+  #surprise, #faltaBtn { flex: 1 1 0; white-space: nowrap; padding: 10px 8px; }
+  #statusFilter { order: 3; flex: 1 1 100%; }
+  .falta-head .lc-icon { font-size: 30px; }
+}

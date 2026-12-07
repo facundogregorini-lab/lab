@@ -96,6 +96,24 @@ const URL = 'http://127.0.0.1:4179/biblioteca-el-regreso/';
     await page.reload();
     await page.waitForFunction(() => typeof biblioDebug === 'function' && biblioDebug().marks.montecristo === 'leido');
     check('Local marks move into the account and survive reload', true);
+    // ¿Qué falta?: la biblioteca contra los más vendidos y los clásicos de cada tema.
+    await page.click('#faltaBtn');
+    await page.waitForSelector('#viewFaltan .lista-card');
+    check('What is missing lists every reference list', page.url().endsWith('#faltan') && await page.locator('#viewFaltan .lista-card').count() === await page.evaluate(() => BIBLIO.listas.length));
+    await page.click('[data-lista="vendidos"]');
+    const sum = await page.textContent('.falta-sum p'), have = +/Tienen (\d+) de 100/.exec(sum)[1];
+    check('Best sellers: it finds the ones on the shelves (' + have + ' de 100)', have >= 14 && await page.locator('.falta-item').count() === 100 - have);
+    await page.check('#faltaVer');
+    check('Best sellers: the ones on the shelves can be shown too', await page.locator('.falta-item').count() === 100 && await page.locator('.falta-item.tiene').count() === have);
+    await page.click('.falta-item.tiene [data-falta-ver]');
+    await page.waitForSelector('#bookDialog[open]');
+    await page.keyboard.press('Escape');
+    await page.click('.falta-item:not(.tiene) [data-falta-add]');
+    await page.waitForSelector('#formDialog[open]');
+    check('A missing book opens the new-book form already filled in', await page.inputValue('#formDialog input[name=title]') === 'Y no quedó ninguno' && await page.inputValue('#formDialog input[name=author]') === 'Agatha Christie' && await page.inputValue('#formDialog input[name=year]') === '1939');
+    await page.click('#formDialog [data-close-form]');
+    await page.click('[data-lista-back]');
+    check('Back to every list', await page.locator('#viewFaltan .lista-card').count() > 10);
     // Rectificar con foto y sumar un libro nuevo.
     const png = await page.screenshot({ clip: { x: 0, y: 0, width: 300, height: 400 } });
     await page.evaluate(() => { location.hash = '#libro/borges'; });
