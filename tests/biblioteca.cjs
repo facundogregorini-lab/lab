@@ -55,6 +55,20 @@ const URL = 'http://127.0.0.1:4179/biblioteca-el-regreso/';
     await page.keyboard.press('Escape');
     check('Read book shows bookmark', await page.locator('#caseScroll .book[data-id="montecristo"].m-leido').count() === 1);
 
+    // Buscador: desde la primera letra aparece un desplegable con libros y cuentos.
+    await page.click('#search');
+    await page.keyboard.type('q');
+    await page.waitForSelector('#searchList:not([hidden]) [data-sugg]');
+    check('Typing one letter shows a dropdown of books', (await page.textContent('#searchList')).includes('Quijote'));
+    await page.fill('#search', '');
+    await page.keyboard.type('hansel');
+    await page.waitForFunction(() => document.querySelector('#searchList').textContent.includes('Hansel y Gretel'));
+    check('The dropdown finds tales inside books', (await page.textContent('#searchList')).includes('Grimm'));
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#bookDialog[open] details[open]');
+    check('Choosing a tale opens its book with the tale open', (await page.textContent('#bookDialog details[open] summary')).includes('Hansel') && (await page.textContent('#bookDialog details[open] .summary')).split(/\s+/).length > 250);
+    await page.keyboard.press('Escape');
     await page.fill('#search', 'balmaceda');
     await page.waitForTimeout(300);
     check('Search hint offers the other bookcase', (await page.textContent('#shelfHint')).includes('Biblioteca II'));
@@ -212,5 +226,19 @@ const URL = 'http://127.0.0.1:4179/biblioteca-el-regreso/';
     const acorn = require('acorn');
     for (const f of ['app.js', 'decor.js']) acorn.parse(fs.readFileSync(path.join(root, 'biblioteca-el-regreso', f), 'utf8'), { ecmaVersion: 2019 });
     check('Scripts run on older phones and tablets (ES2019)', true);
+    // Cuentos, relatos y fábulas: cada uno con un resumen de una página (no un párrafo), y el índice del buscador al día.
+    const dir = path.join(root, 'biblioteca-el-regreso', 'data', 'resumenes');
+    const short = [], index = {};
+    for (const f of fs.readdirSync(dir)) {
+      const d = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
+      if (!d.partes) continue;
+      index[f.slice(0, -5)] = d.partes.lista.map(p => p.t);
+      if (d.partes.tipo === 'cantos') continue;
+      for (const p of d.partes.lista) if (p.r.split(/\s+/).length < (d.partes.tipo === 'fábulas' ? 220 : 330)) short.push(f + ': ' + p.t);
+    }
+    check('Every tale has a one-page summary' + (short.length ? ' (cortos: ' + short.join(', ') + ')' : ''), short.length === 0);
+    const sandbox = { BIBLIO: {} };
+    new Function('BIBLIO', fs.readFileSync(path.join(root, 'biblioteca-el-regreso', 'data', 'cuentos.js'), 'utf8'))(sandbox.BIBLIO);
+    check('Search index of tales is up to date (python3 data/generar-cuentos.py)', JSON.stringify(sandbox.BIBLIO.cuentos) === JSON.stringify(Object.fromEntries(Object.keys(index).sort().map(k => [k, index[k]]))));
   } finally { await browser.close(); server.close(); }
 })().catch(e => { console.error(e); server.close(); process.exitCode = 1; });

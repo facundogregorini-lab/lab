@@ -445,7 +445,83 @@
     }
   });
   let searchTimer;
-  $('search').addEventListener('input', e => { clearTimeout(searchTimer); searchTimer = setTimeout(() => { state.q = e.target.value.trim(); applyFilters(); }, 120); });
+  $('search').addEventListener('input', e => { clearTimeout(searchTimer); searchTimer = setTimeout(() => { state.q = e.target.value.trim(); applyFilters(); suggest(); }, 90); });
+
+  // ---------- Buscador: desde la primera letra, un desplegable con los libros (y cuentos) que coinciden ----------
+  // Títulos de los cuentos, relatos y cantos de cada libro (data/cuentos.js), para encontrar «Hansel y Gretel» y llegar a Grimm.
+  const CUENTOS = BIBLIO.cuentos || {};
+  let sugg = [], suggAt = -1;
+  function suggest() {
+    const list = $('searchList'), q = fold($('search').value.trim());
+    if (!q) return closeSuggest();
+    const words = q.split(/\s+/);
+    const scored = [];
+    for (const b of order) {
+      const t = fold(b.t), a = fold(b.a);
+      let s = -1;
+      if (t.startsWith(q)) s = 0;
+      else if (t.split(/[^a-z0-9]+/).some(w => w.startsWith(q))) s = 1;
+      else if (a.split(/[^a-z0-9]+/).some(w => w.startsWith(q)) || a.startsWith(q)) s = 2;
+      else if (words.every(w => b.search.includes(w))) s = 3;
+      if (s >= 0) scored.push({ b, s });
+    }
+    scored.sort((x, y) => x.s - y.s || x.b.t.localeCompare(y.b.t, 'es'));
+    const tales = [];
+    for (const id of Object.keys(CUENTOS)) {
+      if (!books[id] || books[id].retirado) continue;
+      CUENTOS[id].forEach((t, i) => { const f = fold(t); if (f.startsWith(q) || words.every(w => f.includes(w))) tales.push({ b: books[id], tale: t, i }); });
+    }
+    sugg = scored.slice(0, 8).concat(tales.slice(0, scored.length >= 8 ? 3 : 11 - Math.min(8, scored.length)));
+    suggAt = -1;
+    const mark = text => {
+      const f = fold(text), m = new RegExp('(^|[^a-z0-9])' + words[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).exec(f);
+      const i = m ? m.index + m[1].length : f.indexOf(words[0]);
+      return i < 0 ? esc(text) : esc(text.slice(0, i)) + '<mark>' + esc(text.slice(i, i + words[0].length)) + '</mark>' + esc(text.slice(i + words[0].length));
+    };
+    const where = b => `${b.bookcase === 'A' ? 'Biblioteca I' : 'Biblioteca II'} · Estante ${b.shelf}`;
+    list.innerHTML = sugg.length ? sugg.map((x, i) => `<button type="button" role="option" id="sg${i}" data-sugg="${i}" aria-selected="false">
+        <span class="sg-spine" style="--bg:${x.b.s[0]}"></span>
+        <span class="sg-text">${x.tale ? `<b>${mark(x.tale)}</b><small>${esc(CUENTOS_LABEL(x.b.id))} de «${esc(x.b.t)}» · ${where(x.b)}</small>` : `<b>${mark(x.b.t)}</b><small>${mark(x.b.a)} · ${where(x.b)}</small>`}</span>
+        ${state.marks[x.b.id] ? `<span class="sg-mark">${STATUS[state.marks[x.b.id]].icon}</span>` : ''}
+      </button>`).join('') + (scored.length > 8 ? `<button type="button" class="sg-all" data-sugg-all>Ver los ${scored.length} libros en el catálogo ›</button>` : '')
+      : '<p class="sg-none">No hay libros con ese nombre. Probá con el autor o con otra palabra.</p>';
+    list.hidden = false;
+    $('search').setAttribute('aria-expanded', 'true');
+  }
+  const CUENTOS_LABEL = id => (BIBLIO.cuentosTipo && BIBLIO.cuentosTipo[id]) || 'Cuento';
+  function closeSuggest() { $('searchList').hidden = true; $('search').setAttribute('aria-expanded', 'false'); $('search').removeAttribute('aria-activedescendant'); suggAt = -1; }
+  function pickSuggest(i) {
+    const x = sugg[i];
+    if (!x) return;
+    closeSuggest();
+    $('search').blur();
+    // Se limpia la búsqueda para que el estante se vea entero, con el libro elegido marcado.
+    state.q = ''; $('search').value = ''; applyFilters();
+    setView(x.b.bookcase + x.b.shelf);
+    openBook(x.b.id);
+    if (x.tale) { parts.tab = 'partes'; parts.open = 'p' + x.i; renderBook(x.b.id, true); }
+  }
+  $('searchList').addEventListener('mousedown', e => e.preventDefault());
+  $('searchList').addEventListener('click', e => {
+    const s = e.target.closest('[data-sugg]');
+    if (s) pickSuggest(+s.dataset.sugg);
+    if (e.target.closest('[data-sugg-all]')) { closeSuggest(); setView('catalog'); }
+  });
+  $('search').addEventListener('keydown', e => {
+    const list = $('searchList'), items = [...list.querySelectorAll('[data-sugg]')];
+    if (e.key === 'Escape') { if (!list.hidden) { e.preventDefault(); closeSuggest(); } return; }
+    if (e.key === 'Enter') { if (!list.hidden && sugg.length) { e.preventDefault(); pickSuggest(suggAt < 0 ? 0 : suggAt); } return; }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    if (list.hidden) { suggest(); return; }
+    e.preventDefault();
+    if (!items.length) return;
+    suggAt = (suggAt + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+    items.forEach((el, i) => el.setAttribute('aria-selected', i === suggAt));
+    $('search').setAttribute('aria-activedescendant', 'sg' + suggAt);
+    items[suggAt].scrollIntoView({ block: 'nearest' });
+  });
+  $('search').addEventListener('focus', () => { if ($('search').value.trim()) suggest(); });
+  $('search').addEventListener('blur', () => setTimeout(closeSuggest, 150));
   $('statusFilter').addEventListener('change', e => { state.status = e.target.value; applyFilters(); });
   addEventListener('keydown', e => {
     if (e.key === '/' && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName) && !document.querySelector('dialog[open]')) { e.preventDefault(); $('search').focus(); }

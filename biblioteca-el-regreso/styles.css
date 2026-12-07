@@ -64,7 +64,8 @@ code { font-size: .9em; background: var(--card-2); padding: 1px 5px; border-radi
 .tab small { font-weight: 500; opacity: .8; margin-left: 3px; }
 .tab[aria-pressed="true"] { color: var(--ink); border-bottom-color: var(--accent); background: color-mix(in srgb, var(--card) 70%, transparent); }
 .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 12px clamp(16px, 3vw, 32px) 6px; border-top: 1px solid var(--line); }
-.search { flex: 1 1 260px; display: flex; align-items: center; gap: 8px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 0 10px; }
+.search-wrap { flex: 1 1 260px; position: relative; display: flex; }
+.search { flex: 1; display: flex; align-items: center; gap: 8px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 0 10px; }
 .search svg { width: 18px; height: 18px; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; flex: none; }
 .search input { flex: 1; min-width: 0; border: 0; background: none; padding: 10px 0; outline: none; }
 .search:focus-within { outline: 3px solid var(--focus); outline-offset: 1px; }
@@ -397,7 +398,7 @@ dialog::backdrop { background: rgba(25, 14, 6, .55); backdrop-filter: blur(3px);
   .account { box-shadow: none; padding: 3px 12px 3px 3px; font-size: 14px; }
   .tabs { display: none; }
   .toolbar { gap: 8px; padding: 8px 14px 4px; border-top: 0; }
-  .search { flex-basis: 100%; }
+  .search-wrap { flex-basis: 100%; }
   .search kbd { display: none; }
   .search input { font-size: 16px; }
   #statusFilter, #surprise { flex: 1; font-size: 15px; }
@@ -627,3 +628,17 @@ dialog::backdrop { background: rgba(25, 14, 6, .55); backdrop-filter: blur(3px);
 @media (max-width: 720px) { .tools-right { gap: 6px; } .shelf-cam { width: 40px; height: 40px; } }
 .ghost.danger { color: #9b2f25; border-color: rgba(155, 47, 37, .35); }
 .ghost.danger:hover { background: #fbeae6; border-color: #9b2f25; }
+
+/* ---------- Buscador con desplegable ---------- */
+.search-list { position: absolute; z-index: 40; top: calc(100% + 6px); left: 0; right: 0; max-height: min(60vh, 460px); overflow-y: auto; background: var(--card); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 14px 34px rgba(40, 22, 8, .22); padding: 6px; }
+.search-list[hidden] { display: none; }
+.search-list [data-sugg] { width: 100%; display: grid; grid-template-columns: 10px 1fr auto; align-items: center; gap: 12px; text-align: left; border: 0; background: none; border-radius: 10px; padding: 9px 10px; color: var(--ink); }
+.search-list [data-sugg]:hover, .search-list [aria-selected="true"] { background: #f3e7d2; }
+.sg-spine { width: 10px; height: 34px; border-radius: 2px; background: linear-gradient(90deg, rgba(0, 0, 0, .25), transparent 35%, rgba(255, 255, 255, .15) 55%, transparent 75%, rgba(0, 0, 0, .3)), var(--bg); }
+.sg-text { display: grid; min-width: 0; }
+.sg-text b { font: 600 17px/1.2 "Cormorant Garamond", Georgia, serif; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sg-text small { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-list mark { background: rgba(243, 207, 125, .6); color: inherit; border-radius: 2px; padding: 0 1px; }
+.sg-mark { color: var(--leido, #3f7d3a); font-weight: 700; }
+.sg-all { display: block; width: 100%; border: 0; border-top: 1px solid var(--line); background: none; padding: 10px; margin-top: 4px; color: var(--accent); font-weight: 600; text-align: center; }
+.sg-none { margin: 0; padding: 12px; color: var(--muted); font-size: 14px; }
