@@ -157,7 +157,8 @@
     const id = shelf.bookcase + shelf.n, ids = shelf.items.filter(i => !i.decor && books[i.id]).map(i => i.id);
     return `<div class="shelf" data-shelf="${id}"><div class="row">${items}</div>` +
       `<button type="button" class="shelf-pick" data-pick="${id}" aria-label="Estante ${shelf.n}: ${ids.length} libros. ${esc(topCats(ids))}">` +
-      `<span class="pick-tag"><b>Estante ${shelf.n}</b><span class="pick-count">${ids.length} libros</span><span class="pick-cats">${esc(topCats(ids))}</span></span></button></div>`;
+      `<span class="pick-tag"><b>Estante ${shelf.n}</b><span class="pick-count">${ids.length} libros</span><span class="pick-cats">${esc(topCats(ids))}</span></span></button>` +
+      `<button type="button" class="pick-cam" data-shelf-photo="${id}" aria-label="Sacar una foto del estante ${shelf.n} para actualizarlo" title="Sacar una foto de este estante para actualizarlo">${CAM_SVG}</button></div>`;
   }
   // Las dos categorías con más libros en un estante, para saber qué hay sin tener que leer los lomos.
   function topCats(ids) {
@@ -165,6 +166,7 @@
     for (const id of ids) n[books[id].c] = (n[books[id].c] || 0) + 1;
     return Object.keys(n).sort((x, y) => n[y] - n[x]).slice(0, 2).map(c => categories[c] ? categories[c].name : c).join(' · ');
   }
+  const CAM_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l1.6-2.4A1.5 1.5 0 0 1 9.9 5h4.2a1.5 1.5 0 0 1 1.3.6L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.6"/></svg>';
   const shelfCount = bc => shelves.filter(s => s.bookcase === bc).length;
   function spineHtml(b) {
     const [bg, fg, h, w, style = 'plain', ac = '#000', font = 'serif'] = b.s;
@@ -198,7 +200,7 @@
       const mini = buildBookcase(bc);
       mini.classList.add('mini-case');
       mini.setAttribute('aria-hidden', 'true');
-      mini.querySelectorAll('.shelf-pick').forEach(p => p.remove());
+      mini.querySelectorAll('.shelf-pick, .pick-cam').forEach(p => p.remove());
       mini.querySelectorAll('button').forEach(b => b.tabIndex = -1);
       wrap.appendChild(mini);
       wrap.setAttribute('aria-label', `${bc.name}: ${bc.subtitle}. Elegir esta biblioteca`);
@@ -323,6 +325,10 @@
     if (shelf && !matchMedia('(prefers-reduced-motion: reduce)').matches) { shelf.classList.add('arrive-shelf'); setTimeout(() => shelf.classList.remove('arrive-shelf'), 700); }
   }
   scroller.addEventListener('click', e => { const p = e.target.closest('[data-pick]'); if (p) openShelf(p.dataset.pick); });
+  $('backBtn').addEventListener('click', () => {
+    if (state.shelf) { const n = state.shelf; setView(state.view); const p = scroller.querySelector(`[data-pick="${state.view}${n}"]`); if (p) p.scrollIntoView({ block: 'center' }); }
+    else { setView('room'); scrollTo({ top: 0 }); }
+  });
   $('shelfTools').addEventListener('click', e => {
     const go = e.target.closest('[data-shelf-go]');
     if (go && !go.disabled) openShelf(state.view + (state.shelf + +go.dataset.shelfGo));
@@ -336,6 +342,8 @@
     view.classList.toggle('step-shelf', Boolean(n));
     view.classList.toggle('as-list', Boolean(n) && state.shelfMode === 'list');
     $('crumbCase').textContent = bc.name;
+    // Volver, bien a la vista: desde un estante, a los estantes; desde los estantes, a las bibliotecas.
+    $('backLabel').textContent = n ? `Volver a los estantes de la ${bc.name}` : 'Volver a las bibliotecas';
     $('crumbCase').dataset.view = state.view;
     for (const c of view.querySelectorAll('.crumb-shelf')) c.hidden = !n;
     $('crumbShelf').textContent = n ? `Estante ${n} de ${total}` : '';
