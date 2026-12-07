@@ -31,6 +31,14 @@ Cada archivo de `data/` es un estante, en orden (`a1.js` es el de arriba de la B
 
 La ficha de un libro se abre desde el estante y, al cerrarla, se vuelve al mismo estante. La búsqueda, "¿Qué leo?" y los links a un libro llevan directo a su estante.
 
+## Buscador
+
+Desde la primera letra aparece un desplegable con los libros que coinciden (título, autor o tema) y también con los cuentos, relatos y cantos que hay dentro de los libros: escribir «hansel» lleva a *Hansel y Gretel*, abierto dentro de los cuentos de Grimm. Se elige con el mouse, con el dedo o con las flechas y Enter. Los nombres de los cuentos salen de `data/cuentos.js`, que se genera con `python3 data/generar-cuentos.py` cada vez que se cambian los cuentos en `data/resumenes/`.
+
+## Cuentos dentro de los libros
+
+Los libros de cuentos (Grimm, Andersen, Borges, Quiroga, Poe, Kafka, Lovecraft) y las fábulas de Esopo tienen, además del resumen corto y el largo, una pestaña con el resumen de cada cuento: de una página, con el argumento completo (final incluido) y un párrafo sobre su sentido y su contexto. Las fábulas tienen un resumen algo más corto, porque los originales son de pocas líneas. La Ilíada y la Odisea tienen un resumen breve de cada canto.
+
 ## Borrar un libro
 
 En la ficha, **🗑 Borrar** saca el libro de la biblioteca para toda la familia (hace falta tener cuenta). Queda anotado en *Datos → Ya no están*, desde donde quien lo borró puede deshacerlo.

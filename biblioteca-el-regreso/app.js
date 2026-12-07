@@ -157,7 +157,8 @@
     const id = shelf.bookcase + shelf.n, ids = shelf.items.filter(i => !i.decor && books[i.id]).map(i => i.id);
     return `<div class="shelf" data-shelf="${id}"><div class="row">${items}</div>` +
       `<button type="button" class="shelf-pick" data-pick="${id}" aria-label="Estante ${shelf.n}: ${ids.length} libros. ${esc(topCats(ids))}">` +
-      `<span class="pick-tag"><b>Estante ${shelf.n}</b><span class="pick-count">${ids.length} libros</span><span class="pick-cats">${esc(topCats(ids))}</span></span></button></div>`;
+      `<span class="pick-tag"><b>Estante ${shelf.n}</b><span class="pick-count">${ids.length} libros</span><span class="pick-cats">${esc(topCats(ids))}</span></span></button>` +
+      `<button type="button" class="pick-cam" data-shelf-photo="${id}" aria-label="Sacar una foto del estante ${shelf.n} para actualizarlo" title="Sacar una foto de este estante para actualizarlo">${CAM_SVG}</button></div>`;
   }
   // Las dos categorías con más libros en un estante, para saber qué hay sin tener que leer los lomos.
   function topCats(ids) {
@@ -165,6 +166,7 @@
     for (const id of ids) n[books[id].c] = (n[books[id].c] || 0) + 1;
     return Object.keys(n).sort((x, y) => n[y] - n[x]).slice(0, 2).map(c => categories[c] ? categories[c].name : c).join(' · ');
   }
+  const CAM_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l1.6-2.4A1.5 1.5 0 0 1 9.9 5h4.2a1.5 1.5 0 0 1 1.3.6L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.6"/></svg>';
   const shelfCount = bc => shelves.filter(s => s.bookcase === bc).length;
   function spineHtml(b) {
     const [bg, fg, h, w, style = 'plain', ac = '#000', font = 'serif'] = b.s;
@@ -198,7 +200,7 @@
       const mini = buildBookcase(bc);
       mini.classList.add('mini-case');
       mini.setAttribute('aria-hidden', 'true');
-      mini.querySelectorAll('.shelf-pick').forEach(p => p.remove());
+      mini.querySelectorAll('.shelf-pick, .pick-cam').forEach(p => p.remove());
       mini.querySelectorAll('button').forEach(b => b.tabIndex = -1);
       wrap.appendChild(mini);
       wrap.setAttribute('aria-label', `${bc.name}: ${bc.subtitle}. Elegir esta biblioteca`);
@@ -323,6 +325,10 @@
     if (shelf && !matchMedia('(prefers-reduced-motion: reduce)').matches) { shelf.classList.add('arrive-shelf'); setTimeout(() => shelf.classList.remove('arrive-shelf'), 700); }
   }
   scroller.addEventListener('click', e => { const p = e.target.closest('[data-pick]'); if (p) openShelf(p.dataset.pick); });
+  $('backBtn').addEventListener('click', () => {
+    if (state.shelf) { const n = state.shelf; setView(state.view); const p = scroller.querySelector(`[data-pick="${state.view}${n}"]`); if (p) p.scrollIntoView({ block: 'center' }); }
+    else { setView('room'); scrollTo({ top: 0 }); }
+  });
   $('shelfTools').addEventListener('click', e => {
     const go = e.target.closest('[data-shelf-go]');
     if (go && !go.disabled) openShelf(state.view + (state.shelf + +go.dataset.shelfGo));
@@ -336,6 +342,8 @@
     view.classList.toggle('step-shelf', Boolean(n));
     view.classList.toggle('as-list', Boolean(n) && state.shelfMode === 'list');
     $('crumbCase').textContent = bc.name;
+    // Volver, bien a la vista: desde un estante, a los estantes; desde los estantes, a las bibliotecas.
+    $('backLabel').textContent = n ? `Volver a los estantes de la ${bc.name}` : 'Volver a las bibliotecas';
     $('crumbCase').dataset.view = state.view;
     for (const c of view.querySelectorAll('.crumb-shelf')) c.hidden = !n;
     $('crumbShelf').textContent = n ? `Estante ${n} de ${total}` : '';
@@ -445,7 +453,83 @@
     }
   });
   let searchTimer;
-  $('search').addEventListener('input', e => { clearTimeout(searchTimer); searchTimer = setTimeout(() => { state.q = e.target.value.trim(); applyFilters(); }, 120); });
+  $('search').addEventListener('input', e => { clearTimeout(searchTimer); searchTimer = setTimeout(() => { state.q = e.target.value.trim(); applyFilters(); suggest(); }, 90); });
+
+  // ---------- Buscador: desde la primera letra, un desplegable con los libros (y cuentos) que coinciden ----------
+  // Títulos de los cuentos, relatos y cantos de cada libro (data/cuentos.js), para encontrar «Hansel y Gretel» y llegar a Grimm.
+  const CUENTOS = BIBLIO.cuentos || {};
+  let sugg = [], suggAt = -1;
+  function suggest() {
+    const list = $('searchList'), q = fold($('search').value.trim());
+    if (!q) return closeSuggest();
+    const words = q.split(/\s+/);
+    const scored = [];
+    for (const b of order) {
+      const t = fold(b.t), a = fold(b.a);
+      let s = -1;
+      if (t.startsWith(q)) s = 0;
+      else if (t.split(/[^a-z0-9]+/).some(w => w.startsWith(q))) s = 1;
+      else if (a.split(/[^a-z0-9]+/).some(w => w.startsWith(q)) || a.startsWith(q)) s = 2;
+      else if (words.every(w => b.search.includes(w))) s = 3;
+      if (s >= 0) scored.push({ b, s });
+    }
+    scored.sort((x, y) => x.s - y.s || x.b.t.localeCompare(y.b.t, 'es'));
+    const tales = [];
+    for (const id of Object.keys(CUENTOS)) {
+      if (!books[id] || books[id].retirado) continue;
+      CUENTOS[id].forEach((t, i) => { const f = fold(t); if (f.startsWith(q) || words.every(w => f.includes(w))) tales.push({ b: books[id], tale: t, i }); });
+    }
+    sugg = scored.slice(0, 8).concat(tales.slice(0, scored.length >= 8 ? 3 : 11 - Math.min(8, scored.length)));
+    suggAt = -1;
+    const mark = text => {
+      const f = fold(text), m = new RegExp('(^|[^a-z0-9])' + words[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).exec(f);
+      const i = m ? m.index + m[1].length : f.indexOf(words[0]);
+      return i < 0 ? esc(text) : esc(text.slice(0, i)) + '<mark>' + esc(text.slice(i, i + words[0].length)) + '</mark>' + esc(text.slice(i + words[0].length));
+    };
+    const where = b => `${b.bookcase === 'A' ? 'Biblioteca I' : 'Biblioteca II'} · Estante ${b.shelf}`;
+    list.innerHTML = sugg.length ? sugg.map((x, i) => `<button type="button" role="option" id="sg${i}" data-sugg="${i}" aria-selected="false">
+        <span class="sg-spine" style="--bg:${x.b.s[0]}"></span>
+        <span class="sg-text">${x.tale ? `<b>${mark(x.tale)}</b><small>${esc(CUENTOS_LABEL(x.b.id))} de «${esc(x.b.t)}» · ${where(x.b)}</small>` : `<b>${mark(x.b.t)}</b><small>${mark(x.b.a)} · ${where(x.b)}</small>`}</span>
+        ${state.marks[x.b.id] ? `<span class="sg-mark">${STATUS[state.marks[x.b.id]].icon}</span>` : ''}
+      </button>`).join('') + (scored.length > 8 ? `<button type="button" class="sg-all" data-sugg-all>Ver los ${scored.length} libros en el catálogo ›</button>` : '')
+      : '<p class="sg-none">No hay libros con ese nombre. Probá con el autor o con otra palabra.</p>';
+    list.hidden = false;
+    $('search').setAttribute('aria-expanded', 'true');
+  }
+  const CUENTOS_LABEL = id => (BIBLIO.cuentosTipo && BIBLIO.cuentosTipo[id]) || 'Cuento';
+  function closeSuggest() { $('searchList').hidden = true; $('search').setAttribute('aria-expanded', 'false'); $('search').removeAttribute('aria-activedescendant'); suggAt = -1; }
+  function pickSuggest(i) {
+    const x = sugg[i];
+    if (!x) return;
+    closeSuggest();
+    $('search').blur();
+    // Se limpia la búsqueda para que el estante se vea entero, con el libro elegido marcado.
+    state.q = ''; $('search').value = ''; applyFilters();
+    setView(x.b.bookcase + x.b.shelf);
+    openBook(x.b.id);
+    if (x.tale) { parts.tab = 'partes'; parts.open = 'p' + x.i; renderBook(x.b.id, true); }
+  }
+  $('searchList').addEventListener('mousedown', e => e.preventDefault());
+  $('searchList').addEventListener('click', e => {
+    const s = e.target.closest('[data-sugg]');
+    if (s) pickSuggest(+s.dataset.sugg);
+    if (e.target.closest('[data-sugg-all]')) { closeSuggest(); setView('catalog'); }
+  });
+  $('search').addEventListener('keydown', e => {
+    const list = $('searchList'), items = [...list.querySelectorAll('[data-sugg]')];
+    if (e.key === 'Escape') { if (!list.hidden) { e.preventDefault(); closeSuggest(); } return; }
+    if (e.key === 'Enter') { if (!list.hidden && sugg.length) { e.preventDefault(); pickSuggest(suggAt < 0 ? 0 : suggAt); } return; }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    if (list.hidden) { suggest(); return; }
+    e.preventDefault();
+    if (!items.length) return;
+    suggAt = (suggAt + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+    items.forEach((el, i) => el.setAttribute('aria-selected', i === suggAt));
+    $('search').setAttribute('aria-activedescendant', 'sg' + suggAt);
+    items[suggAt].scrollIntoView({ block: 'nearest' });
+  });
+  $('search').addEventListener('focus', () => { if ($('search').value.trim()) suggest(); });
+  $('search').addEventListener('blur', () => setTimeout(closeSuggest, 150));
   $('statusFilter').addEventListener('change', e => { state.status = e.target.value; applyFilters(); });
   addEventListener('keydown', e => {
     if (e.key === '/' && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName) && !document.querySelector('dialog[open]')) { e.preventDefault(); $('search').focus(); }
