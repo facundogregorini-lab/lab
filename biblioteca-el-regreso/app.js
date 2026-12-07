@@ -53,6 +53,7 @@
     view: 'A', len: store.get('biblio:len2', 'corto'), q: '', cat: '', status: '',
     token: store.get('biblio:token', null), name: store.get('biblio:name', null),
     marks: {}, shared: null, server: null, current: null, aportes: [],
+    shelf: null, shelfMode: store.get('biblio:modo', 'spines') === 'list' ? 'list' : 'spines',
   };
   if (!LEN[state.len]) state.len = 'corto';
   const marksKey = () => 'biblio:marks:' + (state.token ? state.name : 'local');
@@ -75,6 +76,13 @@
         shelf.items.push({ id: b.id });
       } else if (a.type === 'shelf') {
         if (!a.pending) applyShelf(a);
+      } else if (a.type === 'remove') {
+        // Libro borrado desde su ficha: sale del estante y queda en «Ya no están».
+        const b = books[a.bookId];
+        if (b && !b.retirado) {
+          for (const s of shelves) s.items = s.items.filter(i => i.id !== a.bookId);
+          b.retirado = a; state.retirados.push(b);
+        }
       } else if (books[a.bookId]) {
         const b = books[a.bookId];
         b.fix = [...(b.fix || []), a];
@@ -146,8 +154,18 @@
     const items = shelf.items.map(item => item.decor
       ? `<div class="decor decor-${item.decor}${item.front != null ? ' front" style="left:' + item.front * 100 + '%' : ''}" aria-hidden="true">${DECOR.decor[item.decor] || ''}</div>`
       : spineHtml(books[item.id])).join('');
-    return `<div class="shelf" data-shelf="${shelf.bookcase}${shelf.n}"><div class="row">${items}</div></div>`;
+    const id = shelf.bookcase + shelf.n, ids = shelf.items.filter(i => !i.decor && books[i.id]).map(i => i.id);
+    return `<div class="shelf" data-shelf="${id}"><div class="row">${items}</div>` +
+      `<button type="button" class="shelf-pick" data-pick="${id}" aria-label="Estante ${shelf.n}: ${ids.length} libros. ${esc(topCats(ids))}">` +
+      `<span class="pick-tag"><b>Estante ${shelf.n}</b><span class="pick-count">${ids.length} libros</span><span class="pick-cats">${esc(topCats(ids))}</span></span></button></div>`;
   }
+  // Las dos categorías con más libros en un estante, para saber qué hay sin tener que leer los lomos.
+  function topCats(ids) {
+    const n = {};
+    for (const id of ids) n[books[id].c] = (n[books[id].c] || 0) + 1;
+    return Object.keys(n).sort((x, y) => n[y] - n[x]).slice(0, 2).map(c => categories[c] ? categories[c].name : c).join(' · ');
+  }
+  const shelfCount = bc => shelves.filter(s => s.bookcase === bc).length;
   function spineHtml(b) {
     const [bg, fg, h, w, style = 'plain', ac = '#000', font = 'serif'] = b.s;
     const narrow = w < 17;
@@ -177,13 +195,14 @@
       wrap.type = 'button';
       wrap.className = 'sala-case';
       wrap.dataset.zoom = bc.id;
-      wrap.setAttribute('aria-label', `${bc.name}: ${bc.subtitle}. Acercarse`);
       const mini = buildBookcase(bc);
       mini.classList.add('mini-case');
       mini.setAttribute('aria-hidden', 'true');
+      mini.querySelectorAll('.shelf-pick').forEach(p => p.remove());
       mini.querySelectorAll('button').forEach(b => b.tabIndex = -1);
       wrap.appendChild(mini);
-      wrap.insertAdjacentHTML('beforeend', `<span class="sala-label"><b>${esc(bc.name)}</b><span>${esc(bc.subtitle)} · </span>${order.filter(b => b.bookcase === bc.id).length} libros</span>`);
+      wrap.setAttribute('aria-label', `${bc.name}: ${bc.subtitle}. Elegir esta biblioteca`);
+      wrap.insertAdjacentHTML('beforeend', `<span class="sala-label"><b>${esc(bc.name)}</b><span>${esc(bc.subtitle)}</span><i class="sala-n" data-n="${bc.id}">${order.filter(b => b.bookcase === bc.id).length} libros</i><em>Elegir ›</em></span>`);
       host.appendChild(wrap);
     }
     refreshMarksIn(host);
@@ -196,7 +215,7 @@
     const widths = minis.map(m => designWidth(m.dataset.case));
     // En el celular van una debajo de la otra, a todo el ancho; en la compu, lado a lado.
     const availW = stage.clientWidth - (mobile() ? 30 : 210);
-    const availH = Math.max(260, innerHeight * .62);
+    const availH = Math.max(260, innerHeight * .5);
     const totalW = mobile() ? Math.max(...widths) + 128 : widths.reduce((a, w) => a + w + 128, 0);
     const u = Math.min(availW / totalW, mobile() ? 1 : availH / 1760, .5);
     minis.forEach((m, i) => { m.style.setProperty('--u', u.toFixed(4)); m.style.setProperty('--inner', Math.ceil(widths[i]) + 'px'); });
@@ -223,103 +242,133 @@
   }
   $('salaCases').addEventListener('click', e => { const c = e.target.closest('[data-zoom]'); if (c) zoomInto(c.dataset.zoom); });
 
-  // ---------- Entrada: el recorrido en video por la sala, con las bibliotecas para tocar ----------
-  function showIntro() {
-    const intro = $('intro'), video = $('introVideo'), bg = $('introBg').getContext('2d');
-    let seen = false;
-    try { seen = sessionStorage.getItem('biblio:intro') === '1'; } catch {}
-    if (seen || location.hash || navigator.webdriver) return;
-    intro.hidden = false;
-    document.body.classList.add('intro-on');
-    const chips = [...intro.querySelectorAll('.intro-chip')];
-    let raf;
-    // Fondo desenfocado que acompaña al video (útil en pantallas horizontales, porque el video es vertical).
-    const tick = () => {
-      const t = video.currentTime || 0;
-      if (video.readyState >= 2) bg.drawImage(video, 0, 0, 18, 24);
-      $('introBar').style.width = (video.duration ? t / video.duration * 100 : 0) + '%';
-      intro.classList.toggle('title-off', t > 3.6);
-      for (const c of chips) c.classList.toggle('on', t >= +c.dataset.from && t <= +c.dataset.to && !video.ended);
-      raf = requestAnimationFrame(tick);
-    };
-    const fallback = () => { intro.classList.add('no-video'); $('introSound').hidden = true; setTimeout(() => { $('introEnd').hidden = false; }, 2500); };
-    video.addEventListener('error', fallback, true);
-    video.querySelector('source:last-of-type').addEventListener('error', fallback);
-    video.addEventListener('ended', () => { $('introEnd').hidden = false; intro.classList.add('ended'); });
-    video.play().then(() => { raf = requestAnimationFrame(tick); }).catch(() => {
-      // Sin reproducción automática (ahorro de datos, por ejemplo): se arranca con el primer toque.
-      intro.classList.add('tap-to-play');
-      intro.addEventListener('click', function start(e) { if (e.target.closest('button')) return; intro.classList.remove('tap-to-play'); video.play(); raf = requestAnimationFrame(tick); intro.removeEventListener('click', start); });
-    });
-    $('introSound').onclick = () => { video.muted = !video.muted; $('introSound').textContent = video.muted ? '🔇 Sonido' : '🔊 Sonido'; if (video.paused && !video.ended) video.play(); };
-    $('introReplay').onclick = () => { $('introEnd').hidden = true; intro.classList.remove('ended'); video.currentTime = 0; video.play(); };
-    const go = target => {
-      try { sessionStorage.setItem('biblio:intro', '1'); } catch {}
-      intro.classList.add('leaving', target === 'room' ? 'to-room' : 'to-case');
-      document.body.classList.remove('intro-on');
-      setView(target);
-      if (target === 'A' || target === 'B') {
-        const el = caseEls[target];
-        el.classList.add('arrive');
-        setTimeout(() => el.classList.remove('arrive'), 900);
-      }
-      setTimeout(() => { intro.hidden = true; video.pause(); cancelAnimationFrame(raf); }, 900);
-    };
-    intro.addEventListener('click', e => { const b = e.target.closest('[data-intro-go]'); if (b) go(b.dataset.introGo); });
-    addEventListener('keydown', function esc(e) { if (e.key === 'Escape' && !intro.hidden) { go('room'); removeEventListener('keydown', esc); } });
-  }
   const bookEl = id => scroller.querySelector(`.book[data-id="${id}"]`);
 
-  // Escala: los lomos se miden en píxeles de diseño; --u los ajusta al ancho disponible.
+  // Escala: los lomos se miden en píxeles de diseño; --u los ajusta al lugar disponible.
+  // Paso 2: el mueble entero tiene que entrar en la pantalla para elegir un estante.
+  // Paso 3: se ve un solo estante, con los lomos grandes y fáciles de tocar.
   function layout() {
     const el = caseEls[state.view];
     if (!el || el.hidden) return;
+    el.classList.remove('focus', 'choosing');
     el.style.setProperty('--u', 1);
     const rows = [...el.querySelectorAll('.row')];
-    const need = Math.max(...rows.map(r => [...r.children].reduce((sum, c) => sum + (c.classList.contains('front') ? 0 : c.getBoundingClientRect().width), 0)));
-    const design = need + 26 + 2 * 46 + 20;
-    const avail = scroller.clientWidth - 8;
-    let u = Math.min(1.12, avail / design);
-    const min = mobile() ? .72 : .6, small = u < min;
-    if (small) u = min;
-    el.style.setProperty('--u', u.toFixed(4));
-    el.style.setProperty('--inner', Math.ceil(need + 26) + 'px');
-    scroller.classList.toggle('pan', small);
+    const widthOf = r => [...r.children].reduce((sum, c) => sum + (c.classList.contains('front') ? 0 : c.getBoundingClientRect().width), 0);
+    const need = Math.max(...rows.map(widthOf));
     // Si sobra lugar al final de un estante, el último libro se apoya inclinado.
     for (const r of rows) {
       r.querySelectorAll('.lean').forEach(b => b.classList.remove('lean'));
-      const books = [...r.children].filter(c => !c.classList.contains('front')), last = books[books.length - 1];
-      const used = books.reduce((s, c) => s + c.getBoundingClientRect().width, 0) / u;
-      if (last && last.classList.contains('book') && need - used > 70) last.classList.add('lean');
+      const list = [...r.children].filter(c => !c.classList.contains('front')), last = list[list.length - 1];
+      if (last && last.classList.contains('book') && need - widthOf(r) > 70) last.classList.add('lean');
     }
+    const design = need + 26 + 2 * 46 + 20;
+    const avail = scroller.clientWidth - 8;
+    let u, small = false;
+    if (state.shelf) {
+      el.classList.add('focus');
+      for (const s of el.querySelectorAll('.shelf[data-shelf]')) s.classList.toggle('on', s.dataset.shelf === state.view + state.shelf);
+      u = Math.min(1.3, avail / design);
+      const min = mobile() ? .9 : .7;
+      if (u < min) { u = min; small = true; }
+    } else {
+      el.classList.add('choosing');
+      const height = el.getBoundingClientRect().height;
+      const top = scroller.getBoundingClientRect().top + scrollY;
+      const availH = innerHeight - Math.min(top, innerHeight * .35) - (mobile() ? 130 : 60);
+      u = Math.min(1, avail / design, mobile() ? 1 : Math.max(.42, availH / height));
+    }
+    el.style.setProperty('--u', u.toFixed(4));
+    el.style.setProperty('--inner', Math.ceil(need + 26) + 'px');
+    scroller.classList.toggle('pan', small);
   }
   addEventListener('resize', () => requestAnimationFrame(layout));
 
   // ---------- Vistas ----------
   const views = { room: 'viewRoom', A: 'viewShelves', B: 'viewShelves', catalog: 'viewCatalog', stats: 'viewStats', photos: 'viewPhotos' };
+  const hashOf = () => state.view + (state.shelf || '');
   function setView(view, push = true) {
+    const m = /^([AB])([1-9])$/.exec(view || '');
+    let shelf = null;
+    if (m && +m[2] <= shelfCount(m[1])) { view = m[1]; shelf = +m[2]; }
     if (!views[view]) view = 'room';
+    const same = state.view === view && state.shelf === shelf;
     state.view = view;
+    state.shelf = shelf;
     for (const t of document.querySelectorAll('[data-view]')) t.setAttribute('aria-pressed', t.dataset.view === view || (t.dataset.view === 'shelves' && (view === 'A' || view === 'B')));
     for (const id of new Set(Object.values(views))) $(id).hidden = id !== views[view];
     for (const [id, el] of Object.entries(caseEls)) el.hidden = id !== view;
     document.body.dataset.view = view;
-    if (view === 'A' || view === 'B') { state.lastCase = view; layout(); scroller.scrollLeft = 0; }
+    if (view === 'A' || view === 'B') { state.lastCase = view; renderStep(); layout(); if (!same) scroller.scrollLeft = 0; }
     if (view === 'catalog') renderCatalog();
     if (view === 'stats') renderStats();
     if (view === 'photos') renderPhotos();
     if (view === 'room') layoutSala();
     hidePeek();
-    if (push && location.hash !== '#' + view) history.replaceState(null, '', '#' + view);
+    if (push && location.hash !== '#' + hashOf()) history.replaceState(null, '', '#' + hashOf());
     applyFilters();
   }
   document.addEventListener('click', e => {
     const t = e.target.closest('[data-view]');
-    if (!t || t.closest('dialog')) return;
+    if (!t || t === document.body || t.closest('dialog')) return;
     if (state.view === 'room' && (t.dataset.view === 'A' || t.dataset.view === 'B')) return zoomInto(t.dataset.view);
     setView(t.dataset.view === 'shelves' ? state.lastCase || 'A' : t.dataset.view);
     if (mobile()) scrollTo({ top: 0 });
   });
+  // Paso 2 → paso 3: se toca un estante y se lo ve de cerca.
+  function openShelf(id) {
+    setView(id);
+    const host = $('viewShelves');
+    if (host.getBoundingClientRect().top < 0 || mobile()) scrollTo({ top: Math.max(0, host.offsetTop - 8) });
+    const shelf = caseEls[state.view] && caseEls[state.view].querySelector('.shelf.on');
+    if (shelf && !matchMedia('(prefers-reduced-motion: reduce)').matches) { shelf.classList.add('arrive-shelf'); setTimeout(() => shelf.classList.remove('arrive-shelf'), 700); }
+  }
+  scroller.addEventListener('click', e => { const p = e.target.closest('[data-pick]'); if (p) openShelf(p.dataset.pick); });
+  $('shelfTools').addEventListener('click', e => {
+    const go = e.target.closest('[data-shelf-go]');
+    if (go && !go.disabled) openShelf(state.view + (state.shelf + +go.dataset.shelfGo));
+    const mode = e.target.closest('[data-mode]');
+    if (mode) { state.shelfMode = mode.dataset.mode; store.set('biblio:modo', state.shelfMode); renderStep(); layout(); }
+  });
+  // Encabezado, migas y herramientas según el paso.
+  function renderStep() {
+    const bc = bookcases.find(x => x.id === state.view), total = shelfCount(state.view), n = state.shelf;
+    const view = $('viewShelves');
+    view.classList.toggle('step-shelf', Boolean(n));
+    view.classList.toggle('as-list', Boolean(n) && state.shelfMode === 'list');
+    $('crumbCase').textContent = bc.name;
+    $('crumbCase').dataset.view = state.view;
+    for (const c of view.querySelectorAll('.crumb-shelf')) c.hidden = !n;
+    $('crumbShelf').textContent = n ? `Estante ${n} de ${total}` : '';
+    $('stepN').textContent = n ? 'Paso 3 de 3' : 'Paso 2 de 3';
+    $('stepTitle').textContent = n ? `${bc.name} · Estante ${n}` : `${bc.name}: elegí un estante`;
+    $('stepSub').textContent = n ? 'Tocá un libro para abrir su ficha.' : `${bc.subtitle}. Tocá el estante que quieras mirar de cerca.`;
+    $('shelfTools').hidden = !n;
+    $('shelfList').hidden = !n || state.shelfMode !== 'list';
+    scroller.hidden = Boolean(n) && state.shelfMode === 'list';
+    for (const b of view.querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', b.dataset.mode === (state.shelfMode || 'spines'));
+    const [prev, next] = view.querySelectorAll('[data-shelf-go]');
+    if (n) {
+      prev.disabled = n <= 1; next.disabled = n >= total;
+      prev.querySelector('.sg-label').textContent = `Estante ${Math.max(1, n - 1)}`;
+      next.querySelector('.sg-label').textContent = `Estante ${Math.min(total, n + 1)}`;
+    }
+    $('shelfCam').dataset.shelfPhoto = state.view + (n || 1);
+    if (n && state.shelfMode === 'list') renderShelfList();
+  }
+  // Paso 3 en forma de lista: más cómodo para leer títulos largos.
+  function renderShelfList() {
+    const shelf = shelves.find(s => s.bookcase === state.view && s.n === state.shelf);
+    const active = filtering();
+    $('shelfList').innerHTML = shelf.items.filter(i => !i.decor && books[i.id]).map((i, k) => {
+      const b = books[i.id], mark = state.marks[b.id], cat = categories[b.c] || {};
+      return `<li class="${active && !matches(b) ? 'dim' : ''}"><button type="button" data-open-book="${b.id}">
+        <span class="sl-n">${k + 1}</span><span class="sl-spine" style="--bg:${b.s[0]};--fg:${b.s[1]}"></span>
+        <span class="sl-text"><b>${esc(b.t)}</b><small>${esc(b.a)}${b.y ? ' · ' + year(b.y) : ''}</small></span>
+        <span class="sl-side"><span class="sl-cat" style="--cc:${cat.color || '#999'}">${cat.icon || ''} ${esc(cat.name || '')}</span>${mark ? `<span class="pill pill-${mark}">${STATUS[mark].icon} ${STATUS[mark].label}</span>` : ''}</span>
+      </button></li>`;
+    }).join('');
+  }
+  $('shelfList').addEventListener('click', e => { const r = e.target.closest('[data-open-book]'); if (r) openBook(r.dataset.openBook); });
   document.addEventListener('click', e => {
     if (e.target.closest('[data-new-book]')) openForm('new');
     const sh = e.target.closest('[data-shelf-photo]');
@@ -346,11 +395,23 @@
       el.classList.toggle('dim', active && !ok);
       el.classList.toggle('hit', active && ok);
     }
+    for (const p of scroller.querySelectorAll('.shelf-pick')) {
+      const shelf = shelves.find(s => s.bookcase + s.n === p.dataset.pick), ids = shelf.items.filter(i => !i.decor && books[i.id]);
+      const n = ids.filter(i => matches(books[i.id])).length;
+      p.querySelector('.pick-count').textContent = active ? (n === 1 ? '1 coincide' : n + ' coinciden') : ids.length + ' libros';
+      p.classList.toggle('none', active && !n);
+      p.classList.toggle('some', active && n > 0);
+    }
+    if (state.shelf && state.shelfMode === 'list') renderShelfList();
+    for (const s of document.querySelectorAll('.sala-n')) {
+      const all = order.filter(b => b.bookcase === s.dataset.n).length;
+      s.textContent = active ? `${hits[s.dataset.n]} de ${all} coinciden` : `${all} libros`;
+    }
     const hint = $('shelfHint');
-    if (!active) hint.textContent = touch ? 'Tocá un lomo para abrir el libro. Deslizá de costado para recorrer los estantes.' : 'Pasá el mouse por un lomo para ver de qué se trata. Hacé clic para abrirlo.';
+    if (!active) hint.textContent = state.shelf ? (state.shelfMode === 'list' ? '' : touch ? 'Tocá un lomo para abrir el libro. Si el estante no entra, deslizá de costado.' : 'Pasá el mouse por un lomo para ver de qué se trata. Hacé clic para abrirlo.') : '';
     else {
       const here = hits[state.view] || 0, other = state.view === 'A' ? 'B' : 'A';
-      hint.innerHTML = `${here === 1 ? '1 libro coincide' : here + ' libros coinciden'} en esta biblioteca.` +
+      hint.innerHTML = `${here === 1 ? '1 libro coincide' : here + ' libros coinciden'} en esta biblioteca${state.shelf ? '' : ': los estantes marcados los tienen'}.` +
         (hits[other] ? ` <button type="button" class="link" data-go="${other}">${hits[other]} en la ${other === 'A' ? 'Biblioteca I' : 'Biblioteca II'} →</button>` : '') +
         ` <button type="button" class="link" data-clear>Limpiar filtros</button>`;
     }
@@ -554,7 +615,7 @@
           <div class="tools">
             ${b.q > 1 ? '' : '<button type="button" class="ghost" data-fix>📷 Rectificar</button>'}
             ${info.list.length || parts.tab ? '' : '<button type="button" class="ghost" data-tab="partes">📑 Cuentos o capítulos</button>'}
-            ${b.nuevo && b.aporte.by === state.name ? `<button type="button" class="ghost" data-del-aporte="${b.aporte.id}">Quitar de la biblioteca</button>` : ''}
+            <button type="button" class="ghost danger" data-remove-book>🗑 Borrar</button>
             <a class="ghost" href="https://www.google.com/search?tbm=bks&q=${encodeURIComponent(b.t + ' ' + b.a)}" target="_blank" rel="noopener">Buscar el libro ↗</a>
           </div>
           <nav class="book-nav">
@@ -591,7 +652,7 @@
     const open = e.target.closest('[data-open]');
     if (open) {
       const b = books[open.dataset.open];
-      if ((state.view === 'A' || state.view === 'B') && b.bookcase !== state.view) setView(b.bookcase, false);
+      if ((state.view === 'A' || state.view === 'B') && (b.bookcase !== state.view || b.shelf !== state.shelf)) setView(b.bookcase + b.shelf, false);
       openBook(b.id);
       { const el = bookEl(b.id); if (el) el.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' }); }
     }
@@ -603,7 +664,25 @@
     if (show) loadPhoto(show.dataset.showPhoto).then(src => { if (src) $('fixPhoto').innerHTML = `<img src="${src}" alt="Foto de la corrección">`; });
     const del = e.target.closest('[data-del-aporte]');
     if (del && confirm('¿Seguro? Se borra para todos.')) removeAporte(del.dataset.delAporte);
+    if (e.target.closest('[data-remove-book]')) removeBook(state.current);
   });
+  // Borrar un libro: sale de la biblioteca para toda la familia (se puede deshacer desde Datos).
+  async function removeBook(id) {
+    const b = books[id];
+    if (!b) return;
+    if (!state.token) { dialog.close(); return openLogin('Entrá con tu cuenta para borrar un libro.'); }
+    if (!confirm(`¿Borrar «${b.t}» de la biblioteca?`)) return;
+    // Un libro que sumó la misma persona se borra del todo; cualquier otro queda en «Ya no están».
+    if (b.nuevo && b.aporte.by === state.name) return removeAporte(b.aporte.id);
+    try {
+      const { aporte } = await api('aportes', { action: 'add', type: 'remove', bookId: id });
+      state.aportes.push(aporte);
+    } catch (err) { return toast(err.message); }
+    dialog.close();
+    state.current = null;
+    rebuild();
+    toast(`«${b.t}» se borró de la biblioteca.`);
+  }
   // Partes: abrir y cerrar cada cuento, sumar uno por nombre o leer la foto del índice.
   dialog.addEventListener('toggle', e => {
     const d = e.target.closest && e.target.closest('details[data-part]');
@@ -670,7 +749,7 @@
   });
   dialog.addEventListener('close', () => {
     for (const el of scroller.querySelectorAll('.book.open')) el.classList.remove('open');
-    if (location.hash.startsWith('#libro/')) history.replaceState(null, '', '#' + state.view);
+    if (location.hash.startsWith('#libro/')) history.replaceState(null, '', '#' + hashOf());
     const el = state.current && bookEl(state.current);
     if (el && !el.closest('[hidden]') && !touch) el.focus({ preventScroll: true });
   });
@@ -841,6 +920,7 @@
     const was = state.aportes.find(a => a.id === id);
     state.aportes = state.aportes.filter(a => a.id !== id);
     if (was && was.type === 'new') { dialog.close(); state.current = null; }
+    if (was && was.type === 'remove') { rebuild(); return toast('Listo, el libro volvió a su estante.'); }
     rebuild();
     toast('Listo, se deshizo.');
   }
@@ -1114,7 +1194,7 @@
       if (type === 'new') {
         const id = 'n-' + aporte.id;
         if (f.elements.read && f.elements.read.checked) setMark(id, 'leido');
-        setView(books[id].bookcase);
+        setView(books[id].bookcase + books[id].shelf);
         const el = bookEl(id);
         if (el) el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' });
         if (el) el.classList.add('pick');
@@ -1184,9 +1264,10 @@
         <section class="panel"><h3>Últimos aportes</h3>${recent.length ? `<ul class="doubt">${recent.map(a => {
           if (a.type === 'shelf') return `<li>📷 <button type="button" class="link" data-shelf-go="${a.bookcase}">${shelfName(a.bookcase + a.shelf)}</button> <span class="muted">${a.pending ? 'foto pendiente de procesar' : 'actualizado'} por ${by(a)}</span></li>`;
           const id = a.type === 'new' ? 'n-' + a.id : a.bookId;
+          if (a.type === 'remove') return `<li>🗑 ${esc((books[id] && books[id].t) || 'Libro')} <span class="muted">borrado por ${by(a)}</span></li>`;
           return `<li>${a.type === 'new' ? '＋' : '✏️'} <button type="button" class="link" data-open-book="${id}">${esc((books[id] && books[id].t) || a.title)}</button> <span class="muted">${a.type === 'new' ? 'sumado' : 'corregido'} por ${by(a)}</span></li>`;
         }).join('')}</ul>` : '<p class="muted">Todavía nadie sumó ni corrigió libros.</p>'}<div class="tools"><button type="button" class="ghost" data-new-book>＋ Sumar un libro nuevo</button><button type="button" class="ghost" data-shelf-photo>📷 Actualizar un estante</button></div></section>
-        ${state.retirados && state.retirados.length ? `<section class="panel"><h3>Ya no están <small>${state.retirados.length}</small></h3><ul class="doubt">${state.retirados.map(b => `<li>${esc(b.t)} <span class="muted">${esc(b.a)} · sacado por ${by(b.retirado)}</span></li>`).join('')}</ul></section>` : ''}
+        ${state.retirados && state.retirados.length ? `<section class="panel"><h3>Ya no están <small>${state.retirados.length}</small></h3><ul class="doubt">${state.retirados.map(b => `<li>${esc(b.t)} <span class="muted">${esc(b.a)} · ${b.retirado.type === 'remove' ? 'borrado' : 'sacado'} por ${by(b.retirado)}</span>${b.retirado.type === 'remove' && b.retirado.by === state.name ? ` · <button type="button" class="link" data-undo-remove="${b.retirado.id}">Deshacer</button>` : ''}</li>`).join('')}</ul></section>` : ''}
         <section class="panel"><h3>Por confirmar <small>${doubt.length}</small></h3><p class="muted small">Lomos que no se leen del todo en las fotos. Abrí uno y tocá <b>Rectificar con una foto</b>.</p><ul class="doubt">${doubt.map(b => `<li><button type="button" class="link" data-open-book="${b.id}">${esc(b.t)}</button> <span class="muted">${esc(b.a)}</span></li>`).join('')}</ul></section>
         <section class="panel"><h3>Autores con más libros</h3><ol class="authors">${topAuthors.map(([a, n]) => `<li><button type="button" class="link" data-author="${esc(a)}">${esc(a)}</button><span>${n}</span></li>`).join('')}</ol></section>
       </div>`;
@@ -1198,6 +1279,8 @@
     if (open && books[open.dataset.openBook]) openBook(open.dataset.openBook);
     const go = e.target.closest('[data-shelf-go]');
     if (go) setView(go.dataset.shelfGo);
+    const undo = e.target.closest('[data-undo-remove]');
+    if (undo) removeAporte(undo.dataset.undoRemove);
   });
 
   // ---------- Fotos ----------
@@ -1216,7 +1299,7 @@
     const pool = order.filter(b => matches(b) && state.marks[b.id] !== 'leido');
     if (!pool.length) return toast('No quedan libros sin leer con estos filtros. ¡Impresionante!');
     const b = pool[Math.floor(Math.random() * pool.length)];
-    if (b.bookcase !== state.view) setView(b.bookcase);
+    if (b.bookcase !== state.view || b.shelf !== state.shelf || state.shelfMode === 'list') { state.shelfMode = 'spines'; setView(b.bookcase + b.shelf); }
     const el = bookEl(b.id);
     el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' });
     el.classList.add('pick');
@@ -1237,8 +1320,8 @@
   function fromHash() {
     const h = decodeURIComponent(location.hash.slice(1));
     if (h === 'nuevo') { setView('room', false); return openForm('new'); }
-    if (h.startsWith('libro/') && books[h.slice(6)]) { const b = books[h.slice(6)]; setView(b.bookcase, false); openBook(b.id, false); }
-    else setView(views[h] ? h : 'room', false);
+    if (h.startsWith('libro/') && books[h.slice(6)]) { const b = books[h.slice(6)]; setView(b.bookcase + b.shelf, false); openBook(b.id, false); }
+    else setView(h, false);
   }
   indexBooks();
   buildCases();
@@ -1246,7 +1329,6 @@
   renderAccount();
   refreshMarks();
   fromHash();
-  showIntro();
   addEventListener('hashchange', fromHash);
   if (document.fonts) document.fonts.ready.then(layout);
   api('ia').then(r => { state.ia = Boolean(r.enabled); }).catch(() => { state.ia = false; });
