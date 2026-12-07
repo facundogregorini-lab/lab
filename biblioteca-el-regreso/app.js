@@ -286,7 +286,7 @@
   addEventListener('resize', () => requestAnimationFrame(layout));
 
   // ---------- Vistas ----------
-  const views = { room: 'viewRoom', A: 'viewShelves', B: 'viewShelves', catalog: 'viewCatalog', stats: 'viewStats', photos: 'viewPhotos' };
+  const views = { room: 'viewRoom', A: 'viewShelves', B: 'viewShelves', catalog: 'viewCatalog', stats: 'viewStats', photos: 'viewPhotos', faltan: 'viewFaltan' };
   const hashOf = () => state.view + (state.shelf || '');
   function setView(view, push = true) {
     const m = /^([AB])([1-9])$/.exec(view || '');
@@ -304,6 +304,7 @@
     if (view === 'catalog') renderCatalog();
     if (view === 'stats') renderStats();
     if (view === 'photos') renderPhotos();
+    if (view === 'faltan') renderFaltan();
     if (view === 'room') layoutSala();
     hidePeek();
     if (push && location.hash !== '#' + hashOf()) history.replaceState(null, '', '#' + hashOf());
@@ -876,6 +877,7 @@
     if (state.status) applyFilters();
     if (state.view === 'stats') renderStats();
     if (state.view === 'catalog') renderCatalog();
+    if (state.view === 'faltan') renderFaltan();
   }
   let saveTimer;
   function queueSave() {
@@ -1056,9 +1058,9 @@
 
   const formDialog = $('formDialog');
   let formPhoto = null;
-  function openForm(type, bookId) {
+  function openForm(type, bookId, pre) {
     if (!state.token && state.server !== false) {
-      afterLogin = () => openForm(type, bookId);
+      afterLogin = () => openForm(type, bookId, pre);
       if (dialog.open) dialog.close();
       return openLogin(type === 'fix' ? 'Entrá con tu cuenta para rectificar un libro.' : type === 'shelf' ? 'Entrá con tu cuenta para actualizar un estante.' : 'Entrá con tu cuenta para sumar un libro nuevo.');
     }
@@ -1080,12 +1082,12 @@
         </div>
       </div>
       <form id="aporteForm" class="aporte" novalidate>
-        <label>Título${type === 'new' ? ' *' : ''} <input name="title" maxlength="160" ${type === 'fix' ? `value="${esc(b.t)}"` : 'required'} autocomplete="off"></label>
-        <label>Autor <input name="author" maxlength="120" ${type === 'fix' ? `value="${esc(b.a)}"` : ''} autocomplete="off"></label>
+        <label>Título${type === 'new' ? ' *' : ''} <input name="title" maxlength="160" ${type === 'fix' ? `value="${esc(b.t)}"` : `required${pre ? ` value="${esc(pre.t)}"` : ''}`} autocomplete="off"></label>
+        <label>Autor <input name="author" maxlength="120" ${type === 'fix' ? `value="${esc(b.a)}"` : pre ? `value="${esc(pre.a)}"` : ''} autocomplete="off"></label>
         ${type === 'new' ? `
           <div class="row2">
-            <label>Categoría <select name="category">${Object.entries(categories).map(([id, c]) => `<option value="${id}">${c.icon} ${esc(c.name)}</option>`).join('')}</select></label>
-            <label>Año <input name="year" inputmode="numeric" maxlength="5" placeholder="Opcional"></label>
+            <label>Categoría <select name="category">${Object.entries(categories).map(([id, c]) => `<option value="${id}" ${pre && pre.c === id ? 'selected' : ''}>${c.icon} ${esc(c.name)}</option>`).join('')}</select></label>
+            <label>Año <input name="year" inputmode="numeric" maxlength="5" placeholder="Opcional" ${pre && pre.y != null ? `value="${pre.y}"` : ''}></label>
           </div>
           <label>¿Dónde lo pusieron? <select name="place">${options('A', 'A5')}${options('B', '')}</select></label>
           <label class="check"><input type="checkbox" name="read"> Ya lo leí</label>` : ''}
@@ -1389,6 +1391,96 @@
     el.classList.add('pick');
     setTimeout(() => { el.classList.remove('pick'); openBook(b.id); }, 1100);
   });
+
+  // ---------- ¿Qué falta? ----------
+  // Compara la biblioteca con listas de referencia (data/faltan.js): los más vendidos y los clásicos de cada tema.
+  const listas = (BIBLIO.listas || []).map(l => Object.assign({}, l, {
+    items: l.items.map((x, i) => ({ n: i + 1, t: x[0], a: x[1], y: x[2], nota: x[3], alt: (x[4] && x[4].alt) || [], k: x[4] && x[4].k })),
+  }));
+  const alnum = s => fold(s).replace(/[^a-z0-9]+/g, ' ').trim();
+  const normT = s => ' ' + alnum(s).replace(/^(el|la|los|las|lo|un|una|the) /, '') + ' ';
+  // Un libro de la lista está si algún título del catálogo contiene su título (o uno alternativo) y coincide el apellido del autor.
+  function enBiblio(it) {
+    const titles = [it.t].concat(it.alt).map(normT);
+    const keys = (it.k || alnum(it.a).split(' ').pop()).split('|').map(alnum);
+    for (const b of order) {
+      const bt = normT(b.t);
+      if (!titles.some(t => bt.indexOf(t) >= 0)) continue;
+      const ba = ' ' + alnum(b.a) + ' ';
+      if (keys.some(k => ba.indexOf(k) >= 0)) return b;
+    }
+    return null;
+  }
+  const yearTxt = y => y == null ? '' : y < 0 ? `${-y} a. C.` : String(y);
+  const cobertura = l => { const tiene = l.items.map(enBiblio); return { tiene, n: tiene.filter(Boolean).length }; };
+  const pctBar = (n, total) => `<span class="fl-bar" role="img" aria-label="${n} de ${total}"><i style="width:${Math.round(n / total * 100)}%"></i></span>`;
+  const buscarUrl = it => 'https://www.google.com/search?tbm=bks&q=' + encodeURIComponent(it.t.replace(/\s*\(.*\)$/, '') + ' ' + it.a);
+  state.faltaLista = null;
+  state.faltaVer = false;
+  function renderFaltan() {
+    const host = $('viewFaltan');
+    const l = listas.find(x => x.id === state.faltaLista);
+    if (!l) {
+      const covs = listas.map(x => ({ l: x, c: cobertura(x) }));
+      const empezar = covs.map(({ l: x, c }) => { const i = c.tiene.indexOf(null); return i < 0 ? null : { l: x, it: x.items[i] }; }).filter(Boolean).slice(0, 10);
+      host.innerHTML = `
+        <div class="step-head">
+          <p class="step-n">Comparar con los grandes</p>
+          <h2>¿Qué falta?</h2>
+          <p>La biblioteca contra los rankings de más vendidos y los clásicos de cada tema. Elegí una lista para ver qué libros no están.</p>
+        </div>
+        <div class="listas">${covs.map(({ l: x, c }) => `
+          <button type="button" class="lista-card" data-lista="${x.id}">
+            <span class="lc-icon" aria-hidden="true">${x.icon}</span>
+            <b>${esc(x.name)}</b>
+            <span class="lc-n">Tienen <strong>${c.n}</strong> de ${x.items.length}</span>
+            ${pctBar(c.n, x.items.length)}
+            <span class="lc-miss">${c.n === x.items.length ? '¡Están todos!' : `Faltan ${x.items.length - c.n} ›`}</span>
+          </button>`).join('')}
+        </div>
+        ${empezar.length ? `<section class="panel faltan-top"><h3>Por dónde empezar</h3><p class="muted small">El primero que falta de cada lista.</p><ol class="falta-mini">${empezar.map(({ l: x, it }) => `<li><button type="button" class="link" data-lista="${x.id}">${x.icon} <b>${esc(it.t)}</b> <span class="muted">· ${esc(it.a)}</span></button></li>`).join('')}</ol></section>` : ''}`;
+      return;
+    }
+    const c = cobertura(l), total = l.items.length;
+    const shown = l.items.map((it, i) => ({ it, b: c.tiene[i] })).filter(x => state.faltaVer || !x.b);
+    host.innerHTML = `
+      <div class="back-bar"><button type="button" class="back-btn" data-lista-back><span aria-hidden="true">‹</span> Todas las listas</button></div>
+      <div class="falta-head">
+        <span class="lc-icon" aria-hidden="true">${l.icon}</span>
+        <div><h2>${esc(l.name)}</h2><p class="muted small">${esc(l.fuente)}</p></div>
+      </div>
+      <div class="falta-sum panel">
+        <p><b>Tienen ${c.n} de ${total}.</b> ${c.n === total ? '¡No falta ninguno!' : `Faltan ${total - c.n}.`}</p>
+        ${pctBar(c.n, total)}
+        <label class="check"><input type="checkbox" id="faltaVer" ${state.faltaVer ? 'checked' : ''}> Mostrar también los que ya están (${c.n})</label>
+      </div>
+      <ol class="falta-list">${shown.map(({ it, b }) => `
+        <li class="falta-item${b ? ' tiene' : ''}">
+          <span class="fi-n">${it.n}</span>
+          <div class="fi-body">
+            <b>${esc(it.t)}</b>
+            <span class="muted">${esc(it.a)}${it.y != null ? ' · ' + yearTxt(it.y) : ''}</span>
+            <span class="fi-nota">${l.ventas ? `${esc(it.nota)} millones de ejemplares` : esc(it.nota)}</span>
+          </div>
+          <div class="fi-act">${b
+            ? `<button type="button" class="ghost ok" data-falta-ver="${b.id}" title="${esc(b.t)}">✓ Está</button>`
+            : `<button type="button" class="ghost" data-falta-add="${it.n - 1}" title="Si lo tienen y no figura, sumalo a la biblioteca">＋ Lo tenemos</button><a class="ghost" href="${buscarUrl(it)}" target="_blank" rel="noopener">Buscar ↗</a>`}</div>
+        </li>`).join('')}
+      </ol>
+      ${shown.length ? '' : '<p class="muted center">No falta ninguno de esta lista.</p>'}`;
+  }
+  $('viewFaltan').addEventListener('click', e => {
+    const t = e.target.closest('[data-lista], [data-lista-back], [data-falta-ver], [data-falta-add]');
+    if (!t) return;
+    if (t.dataset.lista) { state.faltaLista = t.dataset.lista; renderFaltan(); scrollTo({ top: Math.max(0, $('viewFaltan').offsetTop - 8) }); }
+    else if ('listaBack' in t.dataset) { state.faltaLista = null; renderFaltan(); }
+    else if (t.dataset.faltaVer) openBook(t.dataset.faltaVer);
+    else {
+      const l = listas.find(x => x.id === state.faltaLista), it = l && l.items[+t.dataset.faltaAdd];
+      if (it) openForm('new', null, { t: it.t.replace(/\s*\(.*\)$/, ''), a: it.a, c: l.cat, y: it.y > 0 ? it.y : null });
+    }
+  });
+  $('viewFaltan').addEventListener('change', e => { if (e.target.id === 'faltaVer') { state.faltaVer = e.target.checked; renderFaltan(); } });
 
   // ---------- Avisos ----------
   let toastTimer;

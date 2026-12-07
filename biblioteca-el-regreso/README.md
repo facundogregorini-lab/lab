@@ -42,3 +42,12 @@ Los libros de cuentos (Grimm, Andersen, Borges, Quiroga, Poe, Kafka, Lovecraft) 
 ## Borrar un libro
 
 En la ficha, **🗑 Borrar** saca el libro de la biblioteca para toda la familia (hace falta tener cuenta). Queda anotado en *Datos → Ya no están*, desde donde quien lo borró puede deshacerlo.
+
+## ¿Qué falta?
+
+El botón **🧭 ¿Qué falta?**, al lado de "¿Qué leo?", compara la biblioteca con listas de referencia y muestra qué libros no están:
+
+- **Los 100 más vendidos de la historia**, según la lista de Wikipedia "List of best-selling books" (libros individuales, sin textos religiosos), con las ventas estimadas.
+- Clásicos por tema: literatura universal, latinoamericana y argentina, historia argentina y universal, filosofía, misterio y aventura, infantil, economía, desarrollo personal, psicología, ciencia, biografías, Patagonia y viajes, y religión. Estas listas son una selección de las obras que más se repiten en los cánones de cada tema, no un ranking oficial.
+
+Cada lista dice cuántos tienen ("Tienen 14 de 100") y cuáles faltan. Si un libro sí está pero no figura, **＋ Lo tenemos** abre el formulario de libro nuevo ya completo; **Buscar ↗** lo busca en Google Libros. Un libro cuenta como presente si un título del catálogo contiene el de la lista (o uno alternativo) y coincide el apellido del autor. Las listas están en `data/faltan.js`.

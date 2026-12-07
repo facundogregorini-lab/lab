@@ -53,6 +53,7 @@
     <option value="dudas">Por confirmar</option>
   </select>
   <button type="button" class="ghost" id="surprise" title="Elegir un libro al azar que todavía no leíste">🎲 ¿Qué leo?</button>
+  <button type="button" class="ghost" id="faltaBtn" data-view="faltan" aria-pressed="false" title="Comparar la biblioteca con los clásicos y los más vendidos">🧭 ¿Qué falta?</button>
 </section>
 <div class="chips" id="chips" role="group" aria-label="Categorías"></div>
 
@@ -107,6 +108,7 @@
     <ol class="catalog" id="catalog"></ol>
   </section>
   <section class="view" id="viewStats" hidden aria-label="Estadísticas"></section>
+  <section class="view faltan" id="viewFaltan" hidden aria-label="¿Qué falta?"></section>
   <section class="view" id="viewPhotos" hidden aria-label="Fotos originales">
     <p class="photos-intro">Las fotos de la biblioteca real con las que se armó esta versión digital.</p>
     <div class="photos" id="photos"></div>
@@ -167,6 +169,7 @@
 <script src="data/b4.js"></script>
 <script src="data/b5.js"></script>
 <script src="data/cuentos.js"></script>
+<script src="data/faltan.js"></script>
 <script src="decor.js"></script>
 <script src="app.js"></script>
 <script>
