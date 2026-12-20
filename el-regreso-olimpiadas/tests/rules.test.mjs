@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {remainingDays,bestMark,challengeAllowed,validResultValue,decodeEvidence,validEventDate,disciplineSettings,rectifiedResult,rankedMarks,validateLinkedCorrection} from '../lib/rules.js';
+import {remainingDays,bestMark,challengeAllowed,validResultValue,decodeEvidence,validEventDate,disciplineSettings,rectifiedResult,rankedMarks,validateLinkedCorrection,competitionMode,allowsKind,crownChallengeMessage} from '../lib/rules.js';
 test('Corona expira exactamente a los 365 días',()=>{const now=new Date('2026-12-20T15:00:00Z');assert.equal(remainingDays('2025-12-22',now),2);assert.equal(remainingDays('2025-12-20',now),0)});
 test('marca personal pendiente no gana récord y la velocidad se ordena por menor tiempo',()=>{const rows=[{kind:'mark',status:'approved',value:13},{kind:'mark',status:'approved',value:12},{kind:'mark',status:'pending',value:11}];assert.equal(bestMark(rows,'lower').value,12)});
 test('las disciplinas por puntuación eligen el mayor resultado',()=>{assert.equal(bestMark([{kind:'mark',status:'approved',value:75},{kind:'mark',status:'approved',value:150}],'higher').value,150)});
@@ -48,4 +48,33 @@ test('rectificar participantes o disciplina de una corona vinculada requiere des
  assert.throws(()=>validateLinkedCorrection(row,{...row,discipline_id:2}));
  assert.doesNotThrow(()=>validateLinkedCorrection(row,{...row,athlete_id:'c'},true));
  assert.doesNotThrow(()=>validateLinkedCorrection({...row,challenge_id:null},{...row,kind:'mark'}));
+});
+
+test('cada disciplina aparece únicamente en los tipos de competencia habilitados',()=>{
+ const record={direction:'lower',competition_mode:'record'},crown={direction:'match',competition_mode:'crown'},both={direction:'higher',competition_mode:'both'};
+ assert.equal(allowsKind(record,'mark'),true);
+ assert.equal(allowsKind(record,'crown'),false);
+ assert.equal(allowsKind(crown,'mark'),false);
+ assert.equal(allowsKind(crown,'crown'),true);
+ assert.equal(allowsKind(both,'mark'),true);
+ assert.equal(allowsKind(both,'crown'),true);
+ assert.equal(competitionMode({direction:'match'}),'crown');
+ assert.equal(competitionMode({direction:'lower'}),'record');
+ assert.equal(allowsKind(null,'crown'),false);
+});
+test('el Comité puede cambiar el tipo sin modificar la unidad histórica',()=>{
+ const old={name:'100 m',metric:'Menor tiempo',direction:'lower',unit:'s',competition_mode:'record'};
+ assert.equal(disciplineSettings({...old,competition_mode:'both'},old,true).competition_mode,'both');
+ assert.equal(disciplineSettings({...old,competition_mode:'crown'},old,true).competition_mode,'crown');
+ assert.throws(()=>disciplineSettings({...old,competition_mode:'both',direction:'match'},old,true));
+ assert.throws(()=>disciplineSettings({...old,competition_mode:'wrong'},old,true));
+ assert.throws(()=>disciplineSettings({...old,competition_mode:'both',unit:'min'},old,true));
+ const chess={name:'Ajedrez',metric:'Último ganador',direction:'match',unit:'',competition_mode:'crown'};
+ assert.equal(disciplineSettings({...chess,competition_mode:'both',direction:'higher',unit:'pts'},chess,false).competition_mode,'both');
+});
+test('mensaje de WhatsApp incluye desafío, campeón, deporte, desafiante y enlace',()=>{
+ const message=crownChallengeMessage({champion:'Pepe',sport:'Ajedrez',challenger:'Facu',url:'https://el-regreso-olimpiadas.vercel.app'});
+ for(const needle of ['Pepe','Facu','Ajedrez','DESAFÍO REAL','¿Aceptás el reto?','https://el-regreso-olimpiadas.vercel.app'])assert.ok(message.includes(needle));
+ const link=new URL('https://wa.me/?text='+encodeURIComponent(message));
+ assert.equal(link.searchParams.get('text'),message);
 });

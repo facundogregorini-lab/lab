@@ -10,15 +10,16 @@ CREATE TABLE IF NOT EXISTS er_disciplines (
  metric text NOT NULL,
  unit text NOT NULL DEFAULT '',
  direction text NOT NULL CHECK(direction IN ('lower','higher','match')),
+ competition_mode text CHECK(competition_mode IN ('record','crown','both')),
  stopwatch boolean NOT NULL DEFAULT false,
  active boolean NOT NULL DEFAULT true
 );
-INSERT INTO er_disciplines(id,name,icon,metric,unit,direction,stopwatch) VALUES
- (1,'100 metros','🏃','Menor tiempo','s','lower',true),
- (2,'Dardos','🎯','Mayor puntaje en 3 tiros','pts','higher',false),
- (3,'Básquet','🏀','Tiros libres consecutivos','tiros','higher',false),
- (4,'Ping pong','🏓','Mayor racha de victorias','victorias','higher',false),
- (5,'Ajedrez','♟️','Último ganador','','match',false)
+INSERT INTO er_disciplines(id,name,icon,metric,unit,direction,stopwatch,competition_mode) VALUES
+ (1,'100 metros','🏃','Menor tiempo','s','lower',true,'record'),
+ (2,'Dardos','🎯','Mayor puntaje en 3 tiros','pts','higher',false,'record'),
+ (3,'Básquet','🏀','Tiros libres consecutivos','tiros','higher',false,'record'),
+ (4,'Ping pong','🏓','Mayor racha de victorias','victorias','higher',false,'record'),
+ (5,'Ajedrez','♟️','Último ganador','','match',false,'crown')
  ON CONFLICT DO NOTHING;
 SELECT setval(pg_get_serial_sequence('er_disciplines','id'), greatest((SELECT max(id) FROM er_disciplines),1));
 CREATE TABLE IF NOT EXISTS er_challenges (

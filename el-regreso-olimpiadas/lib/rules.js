@@ -43,12 +43,25 @@ export function validEventDate(input, now=new Date()){
  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||date<'1900-01-01'||date>isoDay(now)||Number.isNaN(parsed.getTime())||parsed.toISOString().slice(0,10)!==date)throw new Error('La fecha de la prueba es inválida.');
  return date;
 }
+export function competitionMode(d){
+ return ['record','crown','both'].includes(d?.competition_mode)?d.competition_mode:d?.direction==='match'?'crown':'record';
+}
+export function allowsKind(d,kind){
+ if(!d)return false;
+ const mode=competitionMode(d);
+ return kind==='mark'?(mode==='record'||mode==='both')&&d.direction!=='match':kind==='crown'&&(mode==='crown'||mode==='both');
+}
 export function disciplineSettings(input, existing, hasHistory=false){
  const text=(v,max)=>String(v??'').trim().slice(0,max);
  const name=text(input.name,80),metric=text(input.metric,100),direction=input.direction,unit=direction==='match'?'':text(input.unit,25),icon=text(input.icon,12)||'🏅';
- if(!name||!metric||!['lower','higher','match'].includes(direction))throw new Error('Completá el nombre y la modalidad.');
- if(hasHistory&&existing&&(direction!==existing.direction||unit!==existing.unit))throw new Error('No se puede cambiar la modalidad o unidad de una disciplina que ya tiene registros. Creá una disciplina nueva.');
- return {name,metric,direction,unit,icon,stopwatch:direction==='lower'&&unit==='s'};
+ const competition_mode=input.competition_mode??existing?.competition_mode??(direction==='match'?'crown':'record');
+ if(!name||!metric||!['lower','higher','match'].includes(direction)||!['record','crown','both'].includes(competition_mode))throw new Error('Completá el nombre, el tipo de competencia y la forma de medir.');
+ if(competition_mode!=='crown'&&direction==='match')throw new Error('Para registrar récords, elegí una forma de medición.');
+ if(hasHistory&&existing&&(direction!==existing.direction||unit!==existing.unit))throw new Error('No se puede cambiar la modalidad o unidad de una disciplina que ya tiene marcas numéricas. Creá una disciplina nueva.');
+ return {name,metric,direction,unit,icon,competition_mode,stopwatch:direction==='lower'&&unit==='s'};
+}
+export function crownChallengeMessage({champion,sport,challenger,url}){
+ return ['👑⚔️ ¡DESAFÍO REAL DE EL REGRESO! ⚔️👑','',''+champion+', disfrutá esa corona mientras puedas… 😏',''+challenger+' te desafía oficialmente por la corona de '+sport+'.','','🏆 Una corona, dos aspirantes, ¡que gane el mejor! ¿Aceptás el reto?','','📸 El ganador deberá inmortalizar su victoria con la foto del destronamiento.','Nos vemos en la arena de El Regreso. 🔥','',''+url].join('\n');
 }
 export function rectifiedResult(input,row,now=new Date()){
  const value=validResultValue(input.value===undefined?row.value:input.value,row.direction,row.kind);
