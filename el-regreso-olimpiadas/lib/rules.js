@@ -1,0 +1,33 @@
+export const YEAR_DAYS = 365;
+export const DAY_MS = 86400000;
+export function isoDay(date=new Date()){return new Intl.DateTimeFormat('en-CA',{timeZone:'America/Argentina/Buenos_Aires',year:'numeric',month:'2-digit',day:'2-digit'}).format(date);}
+export function remainingDays(eventAt, now=new Date()){
+  const day=String(eventAt).slice(0,10);
+  const exp=Date.parse(day+'T00:00:00Z') + YEAR_DAYS*DAY_MS;
+  return Math.max(0,Math.ceil((exp-Date.parse(isoDay(now)+'T00:00:00Z'))/DAY_MS));
+}
+export function bestMark(rows,direction){
+  return rows.filter(r=>r.status==='approved'&&r.kind==='mark'&&r.value!==null).sort((a,b)=>(direction==='lower'?Number(a.value)-Number(b.value):Number(b.value)-Number(a.value))||String(a.event_at).localeCompare(String(b.event_at)))[0]??null;
+}
+export function validResultValue(input,direction,kind){
+ if(kind==='crown' && (input===''||input==null)) return null;
+ if(input===''||input==null||!Number.isFinite(Number(input))||Number(input)<0||Number(input)>99999999999||direction==='match'&&kind==='mark') throw new Error('Ingresá una marca válida.');
+ if(direction==='lower'&&Number(input)===0) throw new Error('El tiempo debe ser mayor a cero.');
+ return Math.round(Number(input)*1000)/1000;
+}
+export function challengeAllowed(crown,challenger,previous,now=new Date()){
+ if(!crown || remainingDays(crown.event_at,now)<=0) return {ok:false,reason:'No hay corona vigente.'};
+ if(crown.athlete_id===challenger) return {ok:false,reason:'Ya tenés esta corona.'};
+ if(previous && new Date(previous.created_at).getTime()+YEAR_DAYS*DAY_MS>now.getTime()) return {ok:false,reason:'Ya desafiaste a este campeón en los últimos 365 días.',days:Math.ceil((new Date(previous.created_at).getTime()+YEAR_DAYS*DAY_MS-now.getTime())/DAY_MS)};
+ return {ok:true};
+}
+export function decodeEvidence(data){
+  const match=typeof data==='string'&&data.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+  if(!match) throw new Error('Adjuntá una foto como prueba.');
+  const bytes=Buffer.from(match[2],'base64');
+  if(bytes.length<12||bytes.length>600000) throw new Error('La foto debe pesar menos de 600 KB.');
+  const mime=match[1];
+  const accurate=mime==='image/jpeg'?bytes[0]===255&&bytes[1]===216&&bytes[2]===255:mime==='image/png'?bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])):bytes.subarray(0,4).toString()==='RIFF'&&bytes.subarray(8,12).toString()==='WEBP';
+  if(!accurate) throw new Error('La prueba no es una imagen válida.');
+  return {mime,bytes};
+}

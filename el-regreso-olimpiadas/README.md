@@ -1,0 +1,15 @@
+# Olimpiadas Mundiales El Regreso
+Aplicación móvil familiar para registrar récords, coronas, desafíos y marcas personales. Incluye Salón de la Fama, cronómetro de 100 metros y Comité Olímpico. No publica marcas de ejemplo.
+
+## Desarrollo
+```sh
+npm ci
+npm test
+npm run build
+```
+Crear una base Neon dedicada, aplicar `schema.sql`, y provisionar Neon Auth (Better Auth). Configurar las cinco variables de `.env.example` únicamente en el entorno del servidor; nunca en Git. Agregar el dominio Vercel a los dominios de confianza de Neon Auth. Usar correo OTP (sin clave) con el proveedor de correo de Neon; para entregabilidad en producción configurar SMTP propio. El inicio de sesión recupera el perfil por ID de usuario autenticado, no por nombre. El administrador se compara exclusivamente con el correo verificado indicado en `OLYMPIC_ADMIN_EMAIL`.
+
+## Reglamentos
+Todas las marcas y coronas se envían pendientes con fotografía obligatoria (JPG comprimido localmente; la API comprueba tamaño y formato). Las coronas se cuentan por campeonato o desafío aprobado y vencen a los 365 días a la medianoche argentina. Los desafíos se registran antes de abrir WhatsApp y se bloquean por 365 días por desafiante, campeón y disciplina; el usuario elige el contacto y confirma el envío en WhatsApp. El cronómetro utiliza el reloj monotónico del dispositivo, pero el resultado sigue siendo manual y requiere la validación de una prueba. Todas las operaciones privilegiadas se verifican en el servidor. Las rectificaciones guardan auditoría. Las pruebas solo se sirven a usuarios autenticados con permiso para ver el registro.
+
+Privacidad: el Comité puede copiar desde su perfil un enlace de invitación familiar. Los invitados que abren ese enlace solo ingresan correo, nombre y código OTP; quienes no recibieron invitación no pueden acceder a historiales ni pruebas. El código secreto se configura en el servidor.
