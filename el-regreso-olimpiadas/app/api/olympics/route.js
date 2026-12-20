@@ -1,7 +1,7 @@
 import {timingSafeEqual} from 'node:crypto';
 import {authenticatedUser,isAdmin} from '../../../lib/auth.js';
 import {db,transaction} from '../../../lib/db.js';
-import {bestMark,remainingDays,challengeAllowed,decodeEvidence,validResultValue,isoDay} from '../../../lib/rules.js';
+import {bestMark,remainingDays,challengeAllowed,decodeEvidence,validResultValue,isoDay,validEventDate,disciplineSettings,rectifiedResult} from '../../../lib/rules.js';
 export const dynamic='force-dynamic';
 export const runtime='nodejs';
 const fail=(s,msg)=>Response.json({error:msg},{status:s});
@@ -15,7 +15,7 @@ const requireProfile=async(c,user)=>{const p=await profileFor(c,user.id); if(!p)
 function joinValid(code){const secret=process.env.OLYMPIC_JOIN_CODE;if(!secret||typeof code!=='string')return false;const a=Buffer.from(code),b=Buffer.from(secret);return a.length===b.length&&timingSafeEqual(a,b);}
 const needAdmin=(u)=>{if(!isAdmin(u))throw bad('Solo el Comité Olímpico puede realizar esta acción.',403);};
 const disciplineFor=async(c,id)=>{const d=(await c.query('SELECT * FROM er_disciplines WHERE id=$1 AND active',[id])).rows[0];if(!d)throw bad('Disciplina inválida.');return d};
-const lockSport=async(c,id)=>c.query('SELECT pg_advisory_xact_lock(18423,$1::integer)',[id]);
+const lockSport=async(c,id)=>{if(!Number.isSafeInteger(Number(id))||Number(id)<1||Number(id)>2147483647)throw bad('Disciplina inválida.');return c.query('SELECT pg_advisory_xact_lock(18423,$1::integer)',[id])};
 function respondError(e){if(!e.status)console.error('Olympics API:', e.message);return fail(e.status??500,e.status?e.message:'No pudimos completar la operación. Intentá nuevamente.');}
 export async function GET(req){
  try{
@@ -29,7 +29,7 @@ export async function GET(req){
     return new Response(r.evidence,{headers:{'Content-Type':r.evidence_mime,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
   }
   const [ds,rs,ps,cs]=await Promise.all([
-    c.query('SELECT * FROM er_disciplines WHERE active ORDER BY id'),
+    c.query('SELECT d.*, (EXISTS(SELECT 1 FROM er_results r WHERE r.discipline_id=d.id) OR EXISTS(SELECT 1 FROM er_challenges ch WHERE ch.discipline_id=d.id)) AS has_history FROM er_disciplines d WHERE d.active ORDER BY d.id'),
     c.query('SELECT '+cols+' FROM er_results r JOIN er_profiles p ON p.id=r.athlete_id LEFT JOIN er_profiles dp ON dp.id=r.defeated_id WHERE r.status=\'approved\' OR r.athlete_id=$1 OR r.submitted_by=$1 OR $2 ORDER BY r.event_at DESC,r.created_at DESC',[user.id,admin]),
     c.query('SELECT id,name FROM er_profiles ORDER BY name'),
     c.query('SELECT c.*,p.name AS champion_name FROM er_challenges c JOIN er_profiles p ON p.id=c.champion_id WHERE c.challenger_id=$1 OR c.champion_id=$1 ORDER BY c.created_at DESC',[user.id])
@@ -59,25 +59,36 @@ export async function POST(req){
   }
   const result=await transaction(async c=>{
    await requireProfile(c,user);
-   if(b.action==='discipline'){
+   if(b.action==='discipline'||b.action==='edit_discipline'){
      needAdmin(user);
-     const name=safeText(b.name,80),metric=safeText(b.metric,100),unit=safeText(b.unit,25),direction=b.direction,icon=safeText(b.icon,12)||'🏅';
-     if(!name||!metric||!['lower','higher','match'].includes(direction))throw bad('Completá el nombre y la modalidad.');
-     const r=await c.query('INSERT INTO er_disciplines(name,icon,metric,unit,direction,stopwatch) VALUES($1,$2,$3,$4,$5,$6) RETURNING id',[name,icon,metric,unit,direction,direction==='lower'&&unit==='s']);return {id:r.rows[0].id};
+     let existing=null,hasHistory=false;
+     if(b.action==='edit_discipline'){
+       const id=Number(b.id);if(!Number.isInteger(id)||id<1)throw bad('Disciplina inválida.');
+       await lockSport(c,id);
+       existing=await disciplineFor(c,id);
+       hasHistory=(await c.query('SELECT EXISTS(SELECT 1 FROM er_results WHERE discipline_id=$1) OR EXISTS(SELECT 1 FROM er_challenges WHERE discipline_id=$1) AS present',[id])).rows[0].present;
+     }
+     let settings;try{settings=disciplineSettings(b,existing,hasHistory)}catch(e){throw bad(e.message)}
+     const {name,metric,unit,direction,icon,stopwatch}=settings;
+     const duplicate=(await c.query('SELECT id FROM er_disciplines WHERE lower(name)=lower($1) AND ($2::int IS NULL OR id<>$2)',[name,existing?.id??null])).rows[0];
+     if(duplicate)throw bad('Ya existe una disciplina con ese nombre.',409);
+     if(existing){
+       await c.query('UPDATE er_disciplines SET name=$2,icon=$3,metric=$4,unit=$5,direction=$6,stopwatch=$7 WHERE id=$1',[existing.id,name,icon,metric,unit,direction,stopwatch]);return {id:existing.id};
+     }
+     const r=await c.query('INSERT INTO er_disciplines(name,icon,metric,unit,direction,stopwatch) VALUES($1,$2,$3,$4,$5,$6) RETURNING id',[name,icon,metric,unit,direction,stopwatch]);return {id:r.rows[0].id};
    }
    if(b.action==='challenge'){
-     const d=await disciplineFor(c,b.discipline_id);await lockSport(c,d.id);
+     await lockSport(c,b.discipline_id);const d=await disciplineFor(c,b.discipline_id);
      const crown=await crownFor(c,d.id);
      const prev=crown?(await c.query('SELECT * FROM er_challenges WHERE discipline_id=$1 AND challenger_id=$2 AND champion_id=$3 ORDER BY created_at DESC LIMIT 1',[d.id,user.id,crown.athlete_id])).rows[0]:null;
      const eligibility=challengeAllowed(crown,user.id,prev);if(!eligibility.ok)throw bad(eligibility.reason,409);
      const r=await c.query('INSERT INTO er_challenges(discipline_id,challenger_id,champion_id) VALUES($1,$2,$3) RETURNING id',[d.id,user.id,crown.athlete_id]);return {id:r.rows[0].id,champion:crown.athlete_name,sport:d.name};
    }
    if(b.action==='submit'){
-     const d=await disciplineFor(c,b.discipline_id);await lockSport(c,d.id);
+     await lockSport(c,b.discipline_id);const d=await disciplineFor(c,b.discipline_id);
      const kind=b.kind;if(!['mark','crown'].includes(kind))throw bad('Tipo inválido.');
      let proof;try{proof=decodeEvidence(b.evidence)}catch(e){throw bad(e.message)};
-     const event=safeText(b.event_at,10)||isoDay();
-     if(!/^\d{4}-\d{2}-\d{2}$/.test(event)||event>isoDay()||event<'1900-01-01'||Number.isNaN(Date.parse(event)))throw bad('La fecha de la prueba es inválida.');
+     let event;try{event=validEventDate(b.event_at||isoDay())}catch(e){throw bad(e.message)}
      let value;try{value=validResultValue(b.value,d.direction,kind)}catch(e){throw bad(e.message)};
      let defeated=null, challenge=null;
      if(kind==='crown'){
@@ -86,6 +97,7 @@ export async function POST(req){
          if(!uid.test(b.challenge_id))throw bad('Desafío inválido.');
          const ch=(await c.query('SELECT * FROM er_challenges WHERE id=$1 AND discipline_id=$2 FOR UPDATE',[b.challenge_id,d.id])).rows[0];
          if(!ch||ch.status!=='open'||ch.challenger_id!==user.id)throw bad('Desafío no disponible.');
+         if(event<isoDay(new Date(ch.created_at)))throw bad('La fecha no puede ser anterior al desafío.');
          if(!current||remainingDays(current.event_at)===0||current.athlete_id!==ch.champion_id)throw bad('La corona cambió o se venció. Registrá un campeonato nuevo.');
          defeated=ch.champion_id;challenge=ch.id;
        }else if(current&&remainingDays(current.event_at)>0&&current.athlete_id!==user.id){
@@ -97,8 +109,10 @@ export async function POST(req){
    }
    if(b.action==='review'||b.action==='rectify'){
      needAdmin(user);if(!uid.test(b.id??''))throw bad('Registro inválido.');
-     const row=(await c.query('SELECT r.*,d.direction FROM er_results r JOIN er_disciplines d ON d.id=r.discipline_id WHERE r.id=$1 FOR UPDATE OF r',[b.id])).rows[0];
-     if(!row)throw bad('No existe el registro.',404);await lockSport(c,row.discipline_id);
+     const target=(await c.query('SELECT discipline_id FROM er_results WHERE id=$1',[b.id])).rows[0];
+     if(!target)throw bad('No existe el registro.',404);await lockSport(c,target.discipline_id);
+     const row=(await c.query('SELECT r.*,r.event_at::text AS event_at,d.direction FROM er_results r JOIN er_disciplines d ON d.id=r.discipline_id WHERE r.id=$1 FOR UPDATE OF r',[b.id])).rows[0];
+     if(!row)throw bad('No existe el registro.',404);
      const auditState=x=>({status:x.status,value:x.value,athlete_id:x.athlete_id,event_at:String(x.event_at).slice(0,10),note:x.note});
      const before=auditState(row);
      const reason=safeText(b.reason,400);
@@ -114,7 +128,14 @@ export async function POST(req){
        if(!reason)throw bad('Indicá el motivo de la rectificación.');
        if(!['approved','pending'].includes(row.status))throw bad('No se puede rectificar un registro archivado.');
        if(b.revoke){await c.query("UPDATE er_results SET status='revoked',review_note=$2,reviewed_by=$3,reviewed_at=now() WHERE id=$1",[row.id,reason,user.id]);if(row.challenge_id)await c.query("UPDATE er_challenges SET status='open' WHERE id=$1",[row.challenge_id]);}
-       else {const v=validResultValue(b.value,row.direction,row.kind);await c.query('UPDATE er_results SET value=$2,review_note=$3,reviewed_by=$4,reviewed_at=now() WHERE id=$1',[row.id,v,reason,user.id]);}
+       else {
+         let edit;try{edit=rectifiedResult(b,row)}catch(e){throw bad(e.message)}
+         if(row.challenge_id){
+           const challenge=(await c.query('SELECT created_at FROM er_challenges WHERE id=$1',[row.challenge_id])).rows[0];
+           if(challenge&&edit.event_at<isoDay(new Date(challenge.created_at)))throw bad('La fecha no puede ser anterior al desafío.');
+         }
+         await c.query('UPDATE er_results SET value=$2,event_at=$3,note=$4,review_note=$5,reviewed_by=$6,reviewed_at=now() WHERE id=$1',[row.id,edit.value,edit.event_at,edit.note,reason,user.id]);
+       }
      }
      const after=(await c.query('SELECT status,value,athlete_id,event_at::text,note FROM er_results WHERE id=$1',[row.id])).rows[0];
      await c.query('INSERT INTO er_audit(result_id,actor,action,before_state,after_state,reason) VALUES($1,$2,$3,$4,$5,$6)',[row.id,user.id,b.action,JSON.stringify(before),JSON.stringify(after),reason]);return {id:row.id};

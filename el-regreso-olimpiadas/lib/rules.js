@@ -31,3 +31,24 @@ export function decodeEvidence(data){
   if(!accurate) throw new Error('La prueba no es una imagen válida.');
   return {mime,bytes};
 }
+
+// Dates are stored as calendar dates in Argentina, never normalized into a different day.
+export function validEventDate(input, now=new Date()){
+ const date=String(input??'');
+ const parsed=new Date(date+'T00:00:00Z');
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||date<'1900-01-01'||date>isoDay(now)||Number.isNaN(parsed.getTime())||parsed.toISOString().slice(0,10)!==date)throw new Error('La fecha de la prueba es inválida.');
+ return date;
+}
+export function disciplineSettings(input, existing, hasHistory=false){
+ const text=(v,max)=>String(v??'').trim().slice(0,max);
+ const name=text(input.name,80),metric=text(input.metric,100),direction=input.direction,unit=direction==='match'?'':text(input.unit,25),icon=text(input.icon,12)||'🏅';
+ if(!name||!metric||!['lower','higher','match'].includes(direction))throw new Error('Completá el nombre y la modalidad.');
+ if(hasHistory&&existing&&(direction!==existing.direction||unit!==existing.unit))throw new Error('No se puede cambiar la modalidad o unidad de una disciplina que ya tiene registros. Creá una disciplina nueva.');
+ return {name,metric,direction,unit,icon,stopwatch:direction==='lower'&&unit==='s'};
+}
+export function rectifiedResult(input,row,now=new Date()){
+ const value=validResultValue(input.value===undefined?row.value:input.value,row.direction,row.kind);
+ const event_at=validEventDate(input.event_at===undefined?row.event_at:input.event_at,now);
+ const note=String(input.note===undefined?row.note??'':input.note??'').trim().slice(0,400);
+ return {value,event_at,note};
+}
