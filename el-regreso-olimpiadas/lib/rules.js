@@ -6,10 +6,14 @@ export function remainingDays(eventAt, now=new Date()){
   const exp=Date.parse(day+'T00:00:00Z') + YEAR_DAYS*DAY_MS;
   return Math.max(0,Math.ceil((exp-Date.parse(isoDay(now)+'T00:00:00Z'))/DAY_MS));
 }
-export function bestMark(rows,direction){
-  return rows.filter(r=>r.status==='approved'&&r.kind==='mark'&&r.value!==null).sort((a,b)=>(direction==='lower'?Number(a.value)-Number(b.value):Number(b.value)-Number(a.value))||String(a.event_at).localeCompare(String(b.event_at)))[0]??null;
+export function rankedMarks(rows,direction){
+  if(direction==='match')return [];
+  return rows.filter(r=>r.status==='approved'&&r.kind==='mark'&&r.value!=null).sort((a,b)=>(direction==='lower'?Number(a.value)-Number(b.value):Number(b.value)-Number(a.value))||String(a.event_at).localeCompare(String(b.event_at))||String(a.created_at??'').localeCompare(String(b.created_at??'')));
 }
+export function bestMark(rows,direction){return rankedMarks(rows,direction)[0]??null;}
 export function validResultValue(input,direction,kind){
+ if(!['mark','crown'].includes(kind))throw new Error('Tipo de registro inválido.');
+ if(direction==='match'){if(kind==='mark')throw new Error('Esta disciplina solo registra coronas.');return null;}
  if(kind==='crown' && (input===''||input==null)) return null;
  if(input===''||input==null||!Number.isFinite(Number(input))||Number(input)<0||Number(input)>99999999999||direction==='match'&&kind==='mark') throw new Error('Ingresá una marca válida.');
  if(direction==='lower'&&Number(input)===0) throw new Error('El tiempo debe ser mayor a cero.');
@@ -51,4 +55,9 @@ export function rectifiedResult(input,row,now=new Date()){
  const event_at=validEventDate(input.event_at===undefined?row.event_at:input.event_at,now);
  const note=String(input.note===undefined?row.note??'':input.note??'').trim().slice(0,400);
  return {value,event_at,note};
+}
+
+export function validateLinkedCorrection(row,edit,detach=false){
+ if(!row.challenge_id)return;
+ if(!detach&&(Number(edit.discipline_id)!==row.discipline_id||edit.kind!==row.kind||edit.athlete_id!==row.athlete_id||edit.defeated_id!==row.defeated_id))throw new Error('Desvinculá el desafío antes de cambiar sus participantes, disciplina o tipo.');
 }
