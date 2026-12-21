@@ -78,3 +78,24 @@ test('mensaje de WhatsApp incluye desafío, campeón, deporte, desafiante y enla
  const link=new URL('https://wa.me/?text='+encodeURIComponent(message));
  assert.equal(link.searchParams.get('text'),message);
 });
+
+
+test('videos permiten MP4, MOV y WebM, no formatos arbitrarios; rango válido para Safari',async()=>{
+ const {videoMime,validVideoHeader,byteRange,VIDEO_LIMIT}=await import('../lib/rules.js');
+ assert.equal(VIDEO_LIMIT,20000000);
+ assert.equal(videoMime('','clip.MOV'),'video/quicktime');
+ assert.equal(videoMime('video/webm'),'video/webm');
+ assert.equal(videoMime('text/html','clip.mp4'),null);
+ assert.equal(validVideoHeader(Buffer.from('0000ftypisom'),'video/mp4'),true);
+ assert.equal(validVideoHeader(Buffer.from('not a video!'),'video/mp4'),false);
+ assert.deepEqual(byteRange('bytes=0-1',100),{start:0,end:1});
+ assert.deepEqual(byteRange('bytes=-10',100),{start:90,end:99});
+ assert.equal(byteRange('bytes=100-',100),false);
+});
+test('la copa muestra a todos los campeones y evita desafiar al propio equipo',async()=>{
+ const {championNames,isCup,challengeAllowed}=await import('../lib/rules.js');
+ const crown={athlete_id:'a',athlete_name:'Ana',co_champion_ids:['b'],co_champion_names:['Beto'],event_at:'2026-12-20'};
+ assert.equal(championNames(crown),'Ana · Beto');
+ assert.equal(isCup({name:'Tenis - Copa El Regreso'}),true);
+ assert.equal(challengeAllowed(crown,'b',null,new Date('2026-12-21T15:00:00Z')).ok,false);
+});

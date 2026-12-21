@@ -76,3 +76,18 @@ blockquote{font-size:13px;background:#f4f5ed;border-radius:10px;margin:12px 0;pa
 .photo-open{display:block;width:100%;padding:0;background:none;border-radius:10px;text-align:left}
 
 .mode-field{border:0;margin:15px 0 8px;padding:0;min-width:0}.mode-field legend{font-size:13px;font-weight:700;padding:0;margin:0 0 8px}.mode-options{display:grid;gap:7px}.mode-options .mode-option{margin:0;display:flex;align-items:center;gap:10px;border:1px solid #dce2df;border-radius:10px;padding:11px;background:#fcfcfa;cursor:pointer;color:var(--blue)}.mode-option.chosen{border-color:#86a6ba;background:#edf3f6}.mode-option input{width:17px;height:17px;margin:0;accent-color:var(--blue);flex:none}.mode-option span{display:flex;flex-direction:column;gap:2px}.mode-option small{font-size:11px;color:var(--muted);font-weight:500}.mode-tag{display:inline-block;font-size:10px;font-weight:650;color:#245577;background:#e6eef3;padding:3px 6px;border-radius:5px;margin:5px 0 0}.mode-tag.crown{background:#f8ebca;color:#87632a}.mode-tag.both{background:#e8f0e5;color:#42654c}.challenge-message{white-space:pre-wrap;line-height:1.55}
+
+
+/* Long measurement labels never squeeze the discipline column on mobile. */
+.record-trigger{grid-template-columns:42px minmax(0,1fr) minmax(68px,34%) 13px}
+.record-name b{overflow-wrap:normal;word-break:normal}
+.record-value{display:flex;flex-direction:column;align-items:flex-end;white-space:normal;min-width:0;overflow-wrap:break-word}
+.record-value small,.record-detail-head strong.record-value small{font:600 12px/1.25 system-ui,sans-serif;letter-spacing:0;color:var(--blue);text-align:right;overflow-wrap:normal;word-break:normal}
+.record-detail-head>div{flex:1;min-width:0;overflow-wrap:break-word}
+.record-detail-head strong.record-value{max-width:40%;white-space:normal}
+@media(max-width:640px){.record-trigger{grid-template-columns:38px minmax(0,1fr) minmax(70px,34%) 11px;gap:8px}.record-value{font-size:24px}.record-name small{white-space:normal;overflow:visible}}
+@media(max-width:360px){.record-trigger{grid-template-columns:32px minmax(0,1fr) minmax(60px,33%) 10px;gap:6px}.record-trigger .sport-icon{width:32px;height:32px}.record-value small{font-size:10px}}
+.media-picker{margin:12px 0}.media-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.media-options .media-option{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;padding:10px 3px;border:1px dashed #b8cbd5;color:var(--blue);border-radius:10px;position:relative;background:#f8faf9;min-height:75px;margin:0;text-align:center;font-size:11px;cursor:pointer}
+.media-option input{position:absolute;inset:0;opacity:0;height:100%;margin:0;cursor:pointer}.media-option:focus-within{outline:2px solid #d2a64c}.media-option:has(input:disabled){opacity:.5;cursor:not-allowed}
+.media-preview{border-radius:12px;overflow:hidden;background:#f0f1eb;margin-bottom:8px;text-align:center}.media-preview .evidence-large{display:block;max-height:250px}.record-picture video{width:100%;max-height:320px}.crown .grow{overflow-wrap:anywhere}.crown-list .challenge:not(:disabled){background:#1c4f70;color:white;border-color:#1c4f70}

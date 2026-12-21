@@ -21,13 +21,13 @@ export function validResultValue(input,direction,kind){
 }
 export function challengeAllowed(crown,challenger,previous,now=new Date()){
  if(!crown || remainingDays(crown.event_at,now)<=0) return {ok:false,reason:'No hay corona vigente.'};
- if(crown.athlete_id===challenger) return {ok:false,reason:'Ya tenés esta corona.'};
+ if(crown.athlete_id===challenger||crown.co_champion_ids?.includes(challenger)) return {ok:false,reason:'Ya tenés esta corona.'};
  if(previous && new Date(previous.created_at).getTime()+YEAR_DAYS*DAY_MS>now.getTime()) return {ok:false,reason:'Ya desafiaste a este campeón en los últimos 365 días.',days:Math.ceil((new Date(previous.created_at).getTime()+YEAR_DAYS*DAY_MS-now.getTime())/DAY_MS)};
  return {ok:true};
 }
 export function decodeEvidence(data){
   const match=typeof data==='string'&&data.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
-  if(!match) throw new Error('Adjuntá una foto como prueba.');
+  if(!match) throw new Error('Adjuntá una foto o un video como prueba.');
   const bytes=Buffer.from(match[2],'base64');
   if(bytes.length<12||bytes.length>600000) throw new Error('La foto debe pesar menos de 600 KB.');
   const mime=match[1];
@@ -61,7 +61,7 @@ export function disciplineSettings(input, existing, hasHistory=false){
  return {name,metric,direction,unit,icon,competition_mode,stopwatch:direction==='lower'&&unit==='s'};
 }
 export function crownChallengeMessage({champion,sport,challenger,url}){
- return ['👑⚔️ ¡DESAFÍO REAL DE EL REGRESO! ⚔️👑','',''+champion+', disfrutá esa corona mientras puedas… 😏',''+challenger+' te desafía oficialmente por la corona de '+sport+'.','','🏆 Una corona, dos aspirantes, ¡que gane el mejor! ¿Aceptás el reto?','','📸 El ganador deberá inmortalizar su victoria con la foto del destronamiento.','Nos vemos en la arena de El Regreso. 🔥','',''+url].join('\n');
+ return ['👑⚔️ ¡DESAFÍO REAL DE EL REGRESO! ⚔️👑','',''+champion+', disfrutá esa corona mientras puedas… 😏',''+challenger+' te desafía oficialmente por la corona de '+sport+'.','','🏆 Una corona, dos aspirantes, ¡que gane el mejor! ¿Aceptás el reto?','','📸 El ganador deberá inmortalizar su victoria con una foto o video del destronamiento.','Nos vemos en la arena de El Regreso. 🔥','',''+url].join('\n');
 }
 export function rectifiedResult(input,row,now=new Date()){
  const value=validResultValue(input.value===undefined?row.value:input.value,row.direction,row.kind);
@@ -74,3 +74,26 @@ export function validateLinkedCorrection(row,edit,detach=false){
  if(!row.challenge_id)return;
  if(!detach&&(Number(edit.discipline_id)!==row.discipline_id||edit.kind!==row.kind||edit.athlete_id!==row.athlete_id||edit.defeated_id!==row.defeated_id))throw new Error('Desvinculá el desafío antes de cambiar sus participantes, disciplina o tipo.');
 }
+
+
+export const VIDEO_LIMIT=20000000;
+export const VIDEO_CHUNK=750000;
+export function videoMime(type,name=''){
+ const t=String(type||'').toLowerCase();
+ if(['video/mp4','video/quicktime','video/webm'].includes(t))return t;
+ if(t&&t!=='application/octet-stream'&&t!=='video/x-m4v')return null;
+ return /\.(mov|qt)$/i.test(name)?'video/quicktime':/\.(mp4|m4v)$/i.test(name)?'video/mp4':/\.webm$/i.test(name)?'video/webm':null;
+}
+export function validVideoHeader(bytes,mime){
+ return bytes.length>=12&&(mime==='video/webm'?bytes.subarray(0,4).equals(Buffer.from([26,69,223,163])):['video/mp4','video/quicktime'].includes(mime)&&bytes.subarray(4,8).toString()==='ftyp');
+}
+export function byteRange(header,size){
+ if(!header)return null;
+ const m=/^bytes=(\d*)-(\d*)$/.exec(header);
+ if(!m||(!m[1]&&!m[2]))return false;
+ const start=m[1]?Number(m[1]):Math.max(0,size-Number(m[2]));
+ const end=m[1]&&m[2]?Math.min(size-1,Number(m[2])):size-1;
+ return Number.isSafeInteger(start)&&Number.isSafeInteger(end)&&start>=0&&start<size&&end>=start?{start,end}:false;
+}
+export function isCup(d){return /copa el regreso/i.test(d?.name||'')}
+export function championNames(r){return [r?.athlete_name,...(r?.co_champion_names||[])].filter(Boolean).join(' · ')}
