@@ -93,3 +93,6 @@ INSERT INTO er_disciplines(name,icon,metric,unit,direction,stopwatch,competition
  ('Arco y flecha','🏹','Último ganador','','match',false,'crown'),
  ('Tiro al blanco','🎯','Último ganador','','match',false,'crown')
 ON CONFLICT(name) DO NOTHING;
+-- Official entries made directly by the Committee may have no attached proof.
+-- All existing participant uploads keep their original evidence.
+ALTER TABLE er_results ADD COLUMN IF NOT EXISTS manual_no_evidence boolean NOT NULL DEFAULT false;

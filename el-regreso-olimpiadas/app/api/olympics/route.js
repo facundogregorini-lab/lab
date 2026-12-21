@@ -1,7 +1,7 @@
 import {timingSafeEqual,randomUUID,createHash} from 'node:crypto';
 import {authenticatedUser,isAdmin} from '../../../lib/auth.js';
 import {db,transaction} from '../../../lib/db.js';
-import {bestMark,remainingDays,challengeAllowed,decodeEvidence,validResultValue,isoDay,validEventDate,disciplineSettings,rectifiedResult,validateLinkedCorrection,competitionMode,allowsKind,VIDEO_LIMIT,VIDEO_CHUNK,videoMime,validVideoHeader,byteRange,isCup,championNames} from '../../../lib/rules.js';
+import {bestMark,remainingDays,challengeAllowed,decodeEvidence,validResultValue,isoDay,validEventDate,disciplineSettings,rectifiedResult,validateLinkedCorrection,competitionMode,allowsKind,VIDEO_LIMIT,VIDEO_CHUNK,videoMime,validVideoHeader,byteRange,isCup,championNames,validateNewOfficial} from '../../../lib/rules.js';
 export const dynamic='force-dynamic';
 export const runtime='nodejs';
 const fail=(s,msg)=>Response.json({error:msg},{status:s});
@@ -9,7 +9,7 @@ const bad=(m,status=400)=>Object.assign(new Error(m),{status});
 const safeText=(v,max=200)=>String(v??'').trim().slice(0,max);
 const uid=/^[0-9a-f-]{36}$/i;
 const mediaCols=",(SELECT v.mime FROM er_result_videos v WHERE v.result_id=r.id) AS video_mime, ARRAY(SELECT m.profile_id FROM er_result_members m WHERE m.result_id=r.id ORDER BY m.profile_id) AS co_champion_ids, ARRAY(SELECT mp.name FROM er_result_members m JOIN er_profiles mp ON mp.id=m.profile_id WHERE m.result_id=r.id ORDER BY m.profile_id) AS co_champion_names";
-const cols='r.id,r.discipline_id,r.athlete_id,r.submitted_by,r.kind,r.event_at::text,r.value,r.defeated_id,r.challenge_id,r.note,r.status,r.review_note,r.created_at,r.reviewed_at,p.name AS athlete_name, dp.name AS defeated_name, sp.name AS submitter_name'+mediaCols;
+const cols='r.id,r.discipline_id,r.athlete_id,r.submitted_by,r.kind,r.event_at::text,r.value,r.defeated_id,r.challenge_id,r.note,r.status,r.review_note,r.created_at,r.reviewed_at,r.manual_no_evidence,p.name AS athlete_name, dp.name AS defeated_name, sp.name AS submitter_name'+mediaCols;
 async function crownFor(c,id){const r=await c.query("SELECT r.id,r.athlete_id,r.event_at::text,p.name AS athlete_name"+mediaCols+" FROM er_results r JOIN er_profiles p ON p.id=r.athlete_id WHERE r.discipline_id=$1 AND r.kind='crown' AND r.status='approved' ORDER BY r.event_at DESC,r.created_at DESC LIMIT 1",[id]);return r.rows[0]??null;}
 async function profileFor(c,id){return (await c.query('SELECT id,name FROM er_profiles WHERE id=$1',[id])).rows[0]??null}
 const requireProfile=async(c,user)=>{const p=await profileFor(c,user.id); if(!p)throw bad('Elegí tu nombre antes de continuar.',403); return p;}
@@ -61,6 +61,18 @@ async function saveMembers(c,id,ids){
  for(const member of ids)await c.query('INSERT INTO er_result_members(result_id,profile_id) VALUES($1,$2)',[id,member]);
 }
 const evidenceHash=bytes=>createHash('sha256').update(bytes).digest('hex');
+async function auditState(c,x){
+ const video=(await c.query('SELECT bytes,mime FROM er_result_videos WHERE result_id=$1',[x.id])).rows[0];
+ const team=(await c.query('SELECT profile_id FROM er_result_members WHERE result_id=$1 ORDER BY profile_id',[x.id])).rows.map(m=>m.profile_id);
+ return {co_champion_ids:team,status:x.status,value:x.value,athlete_id:x.athlete_id,submitted_by:x.submitted_by,discipline_id:x.discipline_id,kind:x.kind,defeated_id:x.defeated_id,challenge_id:x.challenge_id,event_at:String(x.event_at).slice(0,10),note:x.note,manual_no_evidence:x.manual_no_evidence,evidence_sha256:x.manual_no_evidence?null:evidenceHash(video?.bytes||x.evidence),evidence_mime:x.manual_no_evidence?null:video?.mime||x.evidence_mime};
+}
+async function currentOfficial(c,d,kind){
+ if(kind==='crown')return crownFor(c,d.id);
+ // Same tie resolution as the public records table.
+ const rows=(await c.query("SELECT id,kind,status,value,event_at::text,created_at FROM er_results WHERE discipline_id=$1 AND kind='mark' AND status='approved'",[d.id])).rows;
+ return bestMark(rows,d.direction);
+}
+
 function respondError(e){if(!e.status)console.error('Olympics API:', e.message);return fail(e.status??500,e.status?e.message:'No pudimos completar la operación. Intentá nuevamente.');}
 export async function GET(req){
  try{
@@ -69,8 +81,8 @@ export async function GET(req){
   if(!p&&!admin)return Response.json({user:{id:user.id,email:user.email,name:'',admin:false},needsInvite:true,disciplines:[],participants:[],results:[],challenges:[],hall:[]},{headers:{'Cache-Control':'private, no-store'}});
   if(id){
     if(!uid.test(id))return fail(400,'Prueba inválida.');
-    const r=(await c.query('SELECT r.evidence_mime,r.athlete_id,r.submitted_by,r.status, v.mime AS video_mime,octet_length(v.bytes) AS size,EXISTS(SELECT 1 FROM er_result_members m WHERE m.result_id=r.id AND m.profile_id=$2) AS teammate FROM er_results r LEFT JOIN er_result_videos v ON v.result_id=r.id WHERE r.id=$1',[id,user.id])).rows[0];
-    if(!r||(!admin&&r.status!=='approved'&&r.athlete_id!==user.id&&r.submitted_by!==user.id&&!r.teammate))return fail(404,'Prueba no disponible.');
+    const r=(await c.query('SELECT r.evidence_mime,r.manual_no_evidence,r.athlete_id,r.submitted_by,r.status, v.mime AS video_mime,octet_length(v.bytes) AS size,EXISTS(SELECT 1 FROM er_result_members m WHERE m.result_id=r.id AND m.profile_id=$2) AS teammate FROM er_results r LEFT JOIN er_result_videos v ON v.result_id=r.id WHERE r.id=$1',[id,user.id])).rows[0];
+    if(!r||r.manual_no_evidence||(!admin&&r.status!=='approved'&&r.athlete_id!==user.id&&r.submitted_by!==user.id&&!r.teammate))return fail(404,'Prueba no disponible.');
     const headers={'Content-Type':r.video_mime||r.evidence_mime,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'};
     if(r.video_mime){
       const range=byteRange(req.headers.get('range'),r.size);
@@ -167,6 +179,31 @@ export async function POST(req){
      const eligibility=challengeAllowed(crown,user.id,prev);if(!eligibility.ok)throw bad(eligibility.reason,409);
      const r=await c.query('INSERT INTO er_challenges(discipline_id,challenger_id,champion_id) VALUES($1,$2,$3) RETURNING id',[d.id,user.id,crown.athlete_id]);return {id:r.rows[0].id,champion:championNames(crown),sport:d.name};
    }
+   if(b.action==='official_create'){
+     needAdmin(user);
+     await lockSport(c,b.discipline_id);const d=await disciplineFor(c,b.discipline_id);
+     const kind=b.kind;if(!['mark','crown'].includes(kind))throw bad('Tipo inválido.');ensureKind(d,kind);
+     let event,value;
+     const current=await currentOfficial(c,d,kind);
+     try{
+       event=validEventDate(b.event_at||isoDay());
+       value=validResultValue(b.value,d.direction,kind);
+       validateNewOfficial(kind,value,event,d,current);
+     }catch(e){throw bad(e.message,409)}
+     const athlete=await participant(c,b.athlete_id,b.athlete_name,'titular');
+     const members=await teamMembers(c,b.co_champions,d,kind,athlete);
+     const hasProof=b.evidence!==undefined||!!b.video_upload_id;
+     const proof=hasProof?await proofFor(c,b,user):{bytes:photoPlaceholder,mime:'image/png'};
+     const defeated=kind==='crown'&&current&&remainingDays(current.event_at)>0&&current.athlete_id!==athlete&&!current.co_champion_ids?.includes(athlete)?current.athlete_id:null;
+     const reason=safeText(b.reason,400)||'Registro oficial creado por el Comité Olímpico.';
+     const saved=(await c.query("INSERT INTO er_results(discipline_id,athlete_id,submitted_by,kind,event_at,value,defeated_id,evidence,evidence_mime,note,status,review_note,reviewed_by,reviewed_at,manual_no_evidence) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'approved',$11,$3,now(),$12) RETURNING id",[d.id,athlete,user.id,kind,event,value,defeated,proof.bytes,proof.mime,safeText(b.note,400),reason,!hasProof])).rows[0];
+     if(proof.video)await saveVideo(c,saved.id,proof,user);
+     if(members.length)await saveMembers(c,saved.id,members);
+     const row=(await c.query('SELECT *,event_at::text AS event_at FROM er_results WHERE id=$1',[saved.id])).rows[0];
+     const after=await auditState(c,row);
+     await c.query('INSERT INTO er_audit(result_id,actor,action,before_state,after_state,reason) VALUES($1,$2,$3,$4,$5,$6)',[saved.id,user.id,'official_create',JSON.stringify({}),JSON.stringify(after),reason]);
+     return saved;
+   }
    if(b.action==='submit'){
      await lockSport(c,b.discipline_id);const d=await disciplineFor(c,b.discipline_id);
      const kind=b.kind;if(!['mark','crown'].includes(kind))throw bad('Tipo inválido.');ensureKind(d,kind);
@@ -195,7 +232,8 @@ export async function POST(req){
      if(members.length)await saveMembers(c,saved.id,members);
      if(challenge)await c.query("UPDATE er_challenges SET status='submitted' WHERE id=$1",[challenge]);return saved;
    }
-   if(b.action==='review'||b.action==='rectify'){
+   if(b.action==='review'||b.action==='rectify'||b.action==='official_edit'){
+     const direct=b.action==='official_edit';
      needAdmin(user);if(!uid.test(b.id??''))throw bad('Registro inválido.');
      await c.query('SELECT pg_advisory_xact_lock(18424,1)');
      const target=(await c.query('SELECT discipline_id FROM er_results WHERE id=$1',[b.id])).rows[0];
@@ -204,9 +242,16 @@ export async function POST(req){
      for(const id of [...new Set([target.discipline_id,targetId])].sort((a,b)=>a-b))await lockSport(c,id);
      const row=(await c.query('SELECT r.*,r.event_at::text AS event_at,d.direction FROM er_results r JOIN er_disciplines d ON d.id=r.discipline_id WHERE r.id=$1 FOR UPDATE OF r',[b.id])).rows[0];
      if(!row)throw bad('No existe el registro.',404);
-     const auditState=async x=>{const video=(await c.query('SELECT bytes,mime FROM er_result_videos WHERE result_id=$1',[x.id])).rows[0];const team=(await c.query('SELECT profile_id FROM er_result_members WHERE result_id=$1 ORDER BY profile_id',[x.id])).rows.map(m=>m.profile_id);return ({co_champion_ids:team,status:x.status,value:x.value,athlete_id:x.athlete_id,submitted_by:x.submitted_by,discipline_id:x.discipline_id,kind:x.kind,defeated_id:x.defeated_id,challenge_id:x.challenge_id,event_at:String(x.event_at).slice(0,10),note:x.note,evidence_sha256:evidenceHash(video?.bytes||x.evidence),evidence_mime:video?.mime||x.evidence_mime});};
-     const before=await auditState(row);
-     const reason=safeText(b.reason,400);
+
+     if(direct){
+       const d=await disciplineFor(c,row.discipline_id);
+       ensureKind(d,row.kind);
+       const official=await currentOfficial(c,d,row.kind);
+       if(row.status!=='approved'||official?.id!==row.id)throw bad('El titular cambió. Actualizá la lista antes de editar.',409);
+       if(b.revoke)throw bad('Usá el historial para anular un registro.');
+     }
+     const before=await auditState(c,row);
+     const reason=safeText(b.reason,400)||(direct?'Titular actualizado directamente por el Comité Olímpico.':'');
      if(b.action==='review'){
        if(row.status!=='pending'||!['approved','rejected'].includes(b.status))throw bad('El registro ya no está pendiente.');
        if(b.status==='approved')ensureKind(await disciplineFor(c,row.discipline_id),row.kind);
@@ -222,12 +267,12 @@ export async function POST(req){
        if(b.revoke){await c.query("UPDATE er_results SET status='revoked',review_note=$2,reviewed_by=$3,reviewed_at=now() WHERE id=$1",[row.id,reason,user.id]);if(row.challenge_id)await c.query("UPDATE er_challenges SET status='open' WHERE id=$1",[row.challenge_id]);}
        else {
          const d=await disciplineFor(c,targetId);
-         const kind=b.kind??row.kind;
+         const kind=direct?row.kind:b.kind??row.kind;
          if(!['mark','crown'].includes(kind))throw bad('Tipo de registro inválido.');
          if(d.id!==row.discipline_id||kind!==row.kind)ensureKind(d,kind);
          const athlete=await participant(c,b.athlete_id??row.athlete_id,b.athlete_name,'participante');
-         const submitter=await participant(c,b.submitted_by??row.submitted_by,b.submitter_name,'persona que cargó el registro');
-         const defeated=kind==='crown'?await participant(c,b.defeated_id!==undefined?b.defeated_id:row.defeated_id,b.defeated_name,'rival',true):null;
+         const submitter=direct?row.submitted_by:await participant(c,b.submitted_by??row.submitted_by,b.submitter_name,'persona que cargó el registro');
+         const defeated=kind==='crown'?(direct?(row.defeated_id===athlete?null:row.defeated_id):await participant(c,b.defeated_id!==undefined?b.defeated_id:row.defeated_id,b.defeated_name,'rival',true)):null;
          if(defeated===athlete)throw bad('El ganador y el destronado deben ser personas distintas.');
          const detach=b.detach_challenge===true;
          let edit;try{
@@ -241,12 +286,12 @@ export async function POST(req){
          let proof={bytes:row.evidence,mime:row.evidence_mime};
          if(b.evidence!==undefined||b.video_upload_id){proof=await proofFor(c,b,user)}
          await c.query('UPDATE er_results SET value=$2,event_at=$3,note=$4,review_note=$5,reviewed_by=$6,reviewed_at=now(),discipline_id=$7,kind=$8,athlete_id=$9,submitted_by=$10,defeated_id=$11,challenge_id=$12,evidence=$13,evidence_mime=$14 WHERE id=$1',[row.id,edit.value,edit.event_at,edit.note,reason,user.id,d.id,kind,athlete,submitter,defeated,detach?null:row.challenge_id,proof.bytes,proof.mime]);
-         if(b.evidence!==undefined||b.video_upload_id)await saveVideo(c,row.id,proof,user);
+         if(b.evidence!==undefined||b.video_upload_id){await saveVideo(c,row.id,proof,user);await c.query('UPDATE er_results SET manual_no_evidence=false WHERE id=$1',[row.id]);}
          if(b.co_champions!==undefined||kind!=='crown'||!isCup(d))await saveMembers(c,row.id,await teamMembers(c,kind==='crown'&&isCup(d)?b.co_champions:'',d,kind,athlete));
          if(detach&&row.challenge_id)await c.query("UPDATE er_challenges SET status='open' WHERE id=$1",[row.challenge_id]);
        }
      }
-     const after=await auditState((await c.query('SELECT *,event_at::text AS event_at FROM er_results WHERE id=$1',[row.id])).rows[0]);
+     const after=await auditState(c,(await c.query('SELECT *,event_at::text AS event_at FROM er_results WHERE id=$1',[row.id])).rows[0]);
      await c.query('INSERT INTO er_audit(result_id,actor,action,before_state,after_state,reason) VALUES($1,$2,$3,$4,$5,$6)',[row.id,user.id,b.action,JSON.stringify(before),JSON.stringify(after),reason]);return {id:row.id};
    }
    throw bad('Acción inválida.');

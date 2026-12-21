@@ -97,3 +97,11 @@ export function byteRange(header,size){
 }
 export function isCup(d){return /copa el regreso/i.test(d?.name||'')}
 export function championNames(r){return [r?.athlete_name,...(r?.co_champion_names||[])].filter(Boolean).join(' · ')}
+
+export function validateNewOfficial(kind,value,eventAt,d,current){
+ if(kind==='mark'&&current){
+   const better=d.direction==='lower'?Number(value)<Number(current.value):Number(value)>Number(current.value);
+   if(!better)throw new Error('La nueva marca debe superar el récord actual. Para cambiar el titular manteniendo la marca, elegí Editar.');
+ }
+ if(kind==='crown'&&current&&eventAt<String(current.event_at).slice(0,10))throw new Error('La fecha no puede ser anterior a la del último campeón. Editá ese campeonato si querés corregirlo.');
+}

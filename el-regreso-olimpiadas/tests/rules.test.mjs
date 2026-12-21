@@ -99,3 +99,13 @@ test('la copa muestra a todos los campeones y evita desafiar al propio equipo',a
  assert.equal(isCup({name:'Tenis - Copa El Regreso'}),true);
  assert.equal(challengeAllowed(crown,'b',null,new Date('2026-12-21T15:00:00Z')).ok,false);
 });
+
+test('alta directa solo publica una nueva marca si mejora el récord vigente',async()=>{
+ const {validateNewOfficial}=await import('../lib/rules.js');
+ assert.doesNotThrow(()=>validateNewOfficial('mark',13,'2026-12-21',{direction:'lower'},{value:14.5}));
+ assert.throws(()=>validateNewOfficial('mark',14.5,'2026-12-21',{direction:'lower'},{value:14.5}),/superar/);
+ assert.throws(()=>validateNewOfficial('mark',11,'2026-12-21',{direction:'higher'},{value:12}),/superar/);
+ assert.doesNotThrow(()=>validateNewOfficial('mark',12,'2026-12-21',{direction:'higher'},null));
+ assert.throws(()=>validateNewOfficial('crown',null,'2026-12-19',{direction:'match'},{event_at:'2026-12-20'}),/fecha/);
+ assert.doesNotThrow(()=>validateNewOfficial('crown',null,'2026-12-20',{direction:'match'},{event_at:'2026-12-20'}));
+});
