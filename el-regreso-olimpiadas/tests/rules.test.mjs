@@ -109,3 +109,16 @@ test('alta directa solo publica una nueva marca si mejora el récord vigente',as
  assert.throws(()=>validateNewOfficial('crown',null,'2026-12-19',{direction:'match'},{event_at:'2026-12-20'}),/fecha/);
  assert.doesNotThrow(()=>validateNewOfficial('crown',null,'2026-12-20',{direction:'match'},{event_at:'2026-12-20'}));
 });
+
+test('desafío abierto puede reenviarse sin crear otro; corona propia o resultado pendiente no permiten repetir',async()=>{
+ const {challengeAction}=await import('../lib/rules.js');
+ const now=new Date('2026-12-21T15:00:00Z'),crown={athlete_id:'a',event_at:'2026-11-01'};
+ const previous={created_at:'2026-12-20T15:00:00Z',status:'open'};
+ assert.equal(challengeAction(crown,'b',null,now).action,'new');
+ assert.equal(challengeAction(crown,'b',previous,now).action,'resend');
+ assert.equal(challengeAction(crown,'b',previous,now).ok,false);
+ assert.equal(challengeAction(crown,'b',{...previous,status:'submitted'},now).action,'pending');
+ assert.equal(challengeAction(crown,'b',{...previous,status:'resolved'},now).action,'wait');
+ assert.equal(challengeAction(crown,'a',previous,now).action,'own');
+ assert.equal(challengeAction(null,'b',previous,now).action,'unavailable');
+});

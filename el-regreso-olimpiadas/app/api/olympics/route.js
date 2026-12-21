@@ -1,7 +1,7 @@
 import {timingSafeEqual,randomUUID,createHash} from 'node:crypto';
 import {authenticatedUser,isAdmin} from '../../../lib/auth.js';
 import {db,transaction} from '../../../lib/db.js';
-import {bestMark,remainingDays,challengeAllowed,decodeEvidence,validResultValue,isoDay,validEventDate,disciplineSettings,rectifiedResult,validateLinkedCorrection,competitionMode,allowsKind,VIDEO_LIMIT,VIDEO_CHUNK,videoMime,validVideoHeader,byteRange,isCup,championNames,validateNewOfficial} from '../../../lib/rules.js';
+import {bestMark,remainingDays,challengeAction,decodeEvidence,validResultValue,isoDay,validEventDate,disciplineSettings,rectifiedResult,validateLinkedCorrection,competitionMode,allowsKind,VIDEO_LIMIT,VIDEO_CHUNK,videoMime,validVideoHeader,byteRange,isCup,championNames,validateNewOfficial} from '../../../lib/rules.js';
 export const dynamic='force-dynamic';
 export const runtime='nodejs';
 const fail=(s,msg)=>Response.json({error:msg},{status:s});
@@ -115,7 +115,7 @@ export async function GET(req){
     const crown=rows.find(r=>r.kind==='crown')??null;
     const active=crown&&remainingDays(crown.event_at)>0?{...crown,days:remainingDays(crown.event_at)}:null;
     const prev=active&&cs.rows.find(ch=>ch.discipline_id===d.id&&ch.challenger_id===user.id&&ch.champion_id===active.athlete_id);
-    return {...d,competition_mode:competitionMode(d),record:allowsKind(d,'mark')?bestMark(rows,d.direction):null,crown:allowsKind(d,'crown')?active:null,lastCrown:crown,eligibility:challengeAllowed(allowsKind(d,'crown')?active:null,user.id,prev),personal:bestMark(rows.filter(r=>r.athlete_id===user.id),d.direction)};
+    return {...d,competition_mode:competitionMode(d),record:allowsKind(d,'mark')?bestMark(rows,d.direction):null,crown:allowsKind(d,'crown')?active:null,lastCrown:crown,eligibility:challengeAction(allowsKind(d,'crown')?active:null,user.id,prev),personal:bestMark(rows.filter(r=>r.athlete_id===user.id),d.direction)};
   });
   const tallies=new Map();
   for(const r of rs.rows.filter(r=>r.kind==='crown'&&r.status==='approved')){for(const [id,name] of [[r.athlete_id,r.athlete_name],...(r.co_champion_ids||[]).map((id,i)=>[id,r.co_champion_names[i]])]){const data=tallies.get(id)||{id,name,wins:0};data.wins++;tallies.set(id,data);}}
@@ -176,7 +176,9 @@ export async function POST(req){
      ensureKind(d,'crown');
      const crown=await crownFor(c,d.id);
      const prev=crown?(await c.query('SELECT * FROM er_challenges WHERE discipline_id=$1 AND challenger_id=$2 AND champion_id=$3 ORDER BY created_at DESC LIMIT 1',[d.id,user.id,crown.athlete_id])).rows[0]:null;
-     const eligibility=challengeAllowed(crown,user.id,prev);if(!eligibility.ok)throw bad(eligibility.reason,409);
+     const eligibility=challengeAction(crown,user.id,prev);
+     if(eligibility.action==='resend')return {id:prev.id,champion:championNames(crown),sport:d.name,existing:true};
+     if(!eligibility.ok)throw bad(eligibility.reason,409);
      const r=await c.query('INSERT INTO er_challenges(discipline_id,challenger_id,champion_id) VALUES($1,$2,$3) RETURNING id',[d.id,user.id,crown.athlete_id]);return {id:r.rows[0].id,champion:championNames(crown),sport:d.name};
    }
    if(b.action==='official_create'){

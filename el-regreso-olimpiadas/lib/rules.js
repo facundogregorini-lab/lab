@@ -25,6 +25,14 @@ export function challengeAllowed(crown,challenger,previous,now=new Date()){
  if(previous && new Date(previous.created_at).getTime()+YEAR_DAYS*DAY_MS>now.getTime()) return {ok:false,reason:'Ya desafiaste a este campeón en los últimos 365 días.',days:Math.ceil((new Date(previous.created_at).getTime()+YEAR_DAYS*DAY_MS-now.getTime())/DAY_MS)};
  return {ok:true};
 }
+// Keep the challenge CTA available without creating duplicate annual challenges.
+export function challengeAction(crown,challenger,previous,now=new Date()){
+ const eligibility=challengeAllowed(crown,challenger,previous,now);
+ if(eligibility.ok)return {...eligibility,action:'new'};
+ if(!crown||remainingDays(crown.event_at,now)<=0)return {...eligibility,action:'unavailable'};
+ if(crown.athlete_id===challenger||crown.co_champion_ids?.includes(challenger))return {...eligibility,action:'own'};
+ return {...eligibility,action:previous?.status==='open'?'resend':previous?.status==='submitted'?'pending':'wait'};
+}
 export function decodeEvidence(data){
   const match=typeof data==='string'&&data.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
   if(!match) throw new Error('Adjuntá una foto o un video como prueba.');
