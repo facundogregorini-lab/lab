@@ -134,3 +134,24 @@ test('comentarios validan texto no vacío y tamaño; hilos de récord y corona s
  assert.deepEqual(threadComments(comments,2,'mark').map(c=>c.id),['1']);
  assert.deepEqual(threadComments(comments,2,'crown').map(c=>c.id),['2']);
 });
+
+test('suscripciones push aceptan proveedores de navegador, no URLs arbitrarias',async()=>{
+ const {validPushEndpoint,validPushSubscription}=await import('../lib/notification-rules.js');
+ assert.equal(validPushEndpoint('https://web.push.apple.com/Q123'),true);
+ assert.equal(validPushEndpoint('https://fcm.googleapis.com/fcm/send/test'),true);
+ assert.equal(validPushEndpoint('https://updates.push.services.mozilla.com/wpush/v2/test'),true);
+ for(const u of ['http://web.push.apple.com/Q','https://web.push.apple.com.evil.test/x','https://user:pass@fcm.googleapis.com/x','https://127.0.0.1/x','https://fcm.googleapis.com:8443/x'])assert.equal(validPushEndpoint(u),false);
+ const p256dh=Buffer.concat([Buffer.from([4]),Buffer.alloc(64)]).toString('base64url'),auth=Buffer.alloc(16).toString('base64url');
+ assert.equal(validPushSubscription({endpoint:'https://web.push.apple.com/test',keys:{p256dh,auth}}).auth,auth);
+ assert.throws(()=>validPushSubscription({endpoint:'https://web.push.apple.com/test',keys:{p256dh,auth:'abc'}}));
+});
+test('actividad notifica comentarios, corona, récord y desafíos nuevos sin duplicar reenvíos',async()=>{
+ const {activityMessage}=await import('../lib/notification-rules.js');
+ const comment=activityMessage('comment_add','Facu',{comment:{body:'¡Vamos!',kind:'crown',discipline_id:2,discipline_name:'Básquet'}});
+ assert.equal(comment.url,'/?tab=crowns&discipline=2&comments=1');
+ assert.equal(comment.body,'¡Vamos!');
+ assert.equal(activityMessage('challenge','Facu',{existing:true,champion:'Nacho',sport:'Sapo'},{discipline_id:3}),null);
+ assert.match(activityMessage('official_create','Facu',{}, {kind:'mark',status:'approved',athlete_name:'Nacho',discipline_name:'100 metros',discipline_id:1,value:14.5,unit:'s'}).body,/14,5 s/);
+ assert.equal(activityMessage('video_chunk','Facu',{},{}),null);
+ assert.match(activityMessage('profile_join','Facu',{},{}).body,/Facu/);
+});

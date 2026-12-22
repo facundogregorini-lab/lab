@@ -1,9 +1,12 @@
+import {after} from 'next/server';
+import {queueActivity,dispatchPending} from '../../../lib/push.js';
 import {randomUUID,createHash} from 'node:crypto';
 import {authenticatedUser,isAdmin} from '../../../lib/auth.js';
 import {db,transaction} from '../../../lib/db.js';
 import {bestMark,remainingDays,challengeAction,decodeEvidence,validResultValue,isoDay,validEventDate,disciplineSettings,rectifiedResult,validateLinkedCorrection,competitionMode,allowsKind,VIDEO_LIMIT,VIDEO_CHUNK,videoMime,validVideoHeader,byteRange,isCup,championNames,validateNewOfficial,validComment} from '../../../lib/rules.js';
 export const dynamic='force-dynamic';
 export const runtime='nodejs';
+export const maxDuration=60;
 const fail=(s,msg)=>Response.json({error:msg},{status:s});
 const bad=(m,status=400)=>Object.assign(new Error(m),{status});
 const safeText=(v,max=200)=>String(v??'').trim().slice(0,max);
@@ -131,10 +134,18 @@ export async function POST(req){
   if(b.action==='profile'){
     const name=safeText(b.name,60);if(!name)throw bad('Ingresá tu nombre.');
     // authenticatedUser() requires an email-verified Neon Auth session; no shared invitation is required.
-    await db().query('INSERT INTO er_profiles (id,name) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET name=EXCLUDED.name',[user.id,name]);return Response.json({ok:true});
+    const event=await transaction(async c=>{
+      await c.query('SELECT pg_advisory_xact_lock(18426,hashtext($1))',[user.id]);
+      const existing=await profileFor(c,user.id);
+      await c.query('INSERT INTO er_profiles (id,name) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET name=EXCLUDED.name',[user.id,name]);
+      return existing?null:queueActivity(c,{action:'profile_join'},{},{id:user.id,name});
+    });
+    if(event)after(()=>dispatchPending().catch(()=>console.warn('Olympics notification dispatch failed')));
+    return Response.json({ok:true});
   }
-  const result=await transaction(async c=>{
+  const {result,event}=await transaction(async c=>{
    const profile=await requireProfile(c,user);
+   const result=await (async()=>{
    if(b.action==='comment_add'){
      const d=await disciplineFor(c,b.discipline_id),kind=b.kind;
      if(!['mark','crown'].includes(kind))throw bad('Tipo de conversación inválido.');
@@ -319,7 +330,11 @@ export async function POST(req){
      await c.query('INSERT INTO er_audit(result_id,actor,action,before_state,after_state,reason) VALUES($1,$2,$3,$4,$5,$6)',[row.id,user.id,b.action,JSON.stringify(before),JSON.stringify(after),reason]);return {id:row.id};
    }
    throw bad('Acción inválida.');
+   })();
+   const event=await queueActivity(c,b,result,profile);
+   return {result,event};
   });
+  if(event)after(()=>dispatchPending().catch(()=>console.warn('Olympics notification dispatch failed')));
   return Response.json({ok:true,...result});
  }catch(e){return respondError(e);}
 }
