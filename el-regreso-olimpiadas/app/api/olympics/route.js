@@ -1,4 +1,4 @@
-import {timingSafeEqual,randomUUID,createHash} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 import {authenticatedUser,isAdmin} from '../../../lib/auth.js';
 import {db,transaction} from '../../../lib/db.js';
 import {bestMark,remainingDays,challengeAction,decodeEvidence,validResultValue,isoDay,validEventDate,disciplineSettings,rectifiedResult,validateLinkedCorrection,competitionMode,allowsKind,VIDEO_LIMIT,VIDEO_CHUNK,videoMime,validVideoHeader,byteRange,isCup,championNames,validateNewOfficial} from '../../../lib/rules.js';
@@ -13,7 +13,6 @@ const cols='r.id,r.discipline_id,r.athlete_id,r.submitted_by,r.kind,r.event_at::
 async function crownFor(c,id){const r=await c.query("SELECT r.id,r.athlete_id,r.event_at::text,p.name AS athlete_name"+mediaCols+" FROM er_results r JOIN er_profiles p ON p.id=r.athlete_id WHERE r.discipline_id=$1 AND r.kind='crown' AND r.status='approved' ORDER BY r.event_at DESC,r.created_at DESC LIMIT 1",[id]);return r.rows[0]??null;}
 async function profileFor(c,id){return (await c.query('SELECT id,name FROM er_profiles WHERE id=$1',[id])).rows[0]??null}
 const requireProfile=async(c,user)=>{const p=await profileFor(c,user.id); if(!p)throw bad('Elegí tu nombre antes de continuar.',403); return p;}
-function joinValid(code){const secret=process.env.OLYMPIC_JOIN_CODE;if(!secret||typeof code!=='string')return false;const a=Buffer.from(code),b=Buffer.from(secret);return a.length===b.length&&timingSafeEqual(a,b);}
 const needAdmin=(u)=>{if(!isAdmin(u))throw bad('Solo el Comité Olímpico puede realizar esta acción.',403);};
 const ensureKind=(d,kind)=>{if(!allowsKind(d,kind))throw bad(kind==='mark'?'Esta disciplina no admite récords.':'Esta disciplina no admite coronas.',409)};
 const disciplineFor=async(c,id)=>{const d=(await c.query('SELECT * FROM er_disciplines WHERE id=$1 AND active',[id])).rows[0];if(!d)throw bad('Disciplina inválida.');return d};
@@ -78,7 +77,7 @@ export async function GET(req){
  try{
   const user=await authenticatedUser();if(!user)return fail(401,'Ingresá con tu correo.');
   const c=db(), p=await profileFor(c,user.id), admin=isAdmin(user), id=new URL(req.url).searchParams.get('evidence');
-  if(!p&&!admin)return Response.json({user:{id:user.id,email:user.email,name:'',admin:false},needsInvite:true,disciplines:[],participants:[],results:[],challenges:[],hall:[]},{headers:{'Cache-Control':'private, no-store'}});
+  if(!p&&!admin)return Response.json({user:{id:user.id,email:user.email,name:'',admin:false},disciplines:[],participants:[],results:[],challenges:[],hall:[]},{headers:{'Cache-Control':'private, no-store'}});
   if(id){
     if(!uid.test(id))return fail(400,'Prueba inválida.');
     const r=(await c.query('SELECT r.evidence_mime,r.manual_no_evidence,r.athlete_id,r.submitted_by,r.status, v.mime AS video_mime,octet_length(v.bytes) AS size,EXISTS(SELECT 1 FROM er_result_members m WHERE m.result_id=r.id AND m.profile_id=$2) AS teammate FROM er_results r LEFT JOIN er_result_videos v ON v.result_id=r.id WHERE r.id=$1',[id,user.id])).rows[0];
@@ -120,7 +119,7 @@ export async function GET(req){
   const tallies=new Map();
   for(const r of rs.rows.filter(r=>r.kind==='crown'&&r.status==='approved')){for(const [id,name] of [[r.athlete_id,r.athlete_name],...(r.co_champion_ids||[]).map((id,i)=>[id,r.co_champion_names[i]])]){const data=tallies.get(id)||{id,name,wins:0};data.wins++;tallies.set(id,data);}}
   const hall=[...tallies.values()].sort((a,b)=>b.wins-a.wins||a.name.localeCompare(b.name,'es')).slice(0,3);
-  return Response.json({user:{id:user.id,email:user.email,name:p?.name??'',admin},inviteCode:admin?process.env.OLYMPIC_JOIN_CODE:undefined,disciplines,participants:ps.rows,results:rs.rows, challenges:cs.rows,hall},{headers:{'Cache-Control':'private, no-store'}});
+  return Response.json({user:{id:user.id,email:user.email,name:p?.name??'',admin},disciplines,participants:ps.rows,results:rs.rows, challenges:cs.rows,hall},{headers:{'Cache-Control':'private, no-store'}});
  }catch(e){return respondError(e);}
 }
 export async function POST(req){
@@ -130,7 +129,7 @@ export async function POST(req){
   const b=await req.json();
   if(b.action==='profile'){
     const name=safeText(b.name,60);if(!name)throw bad('Ingresá tu nombre.');
-    if(!isAdmin(user)&&!await profileFor(db(),user.id)&&!joinValid(b.inviteCode))throw bad('Necesitás el enlace de invitación del Comité Olímpico.',403);
+    // authenticatedUser() requires an email-verified Neon Auth session; no shared invitation is required.
     await db().query('INSERT INTO er_profiles (id,name) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET name=EXCLUDED.name',[user.id,name]);return Response.json({ok:true});
   }
   const result=await transaction(async c=>{
