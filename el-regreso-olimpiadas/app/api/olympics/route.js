@@ -1,7 +1,7 @@
 import {randomUUID,createHash} from 'node:crypto';
 import {authenticatedUser,isAdmin} from '../../../lib/auth.js';
 import {db,transaction} from '../../../lib/db.js';
-import {bestMark,remainingDays,challengeAction,decodeEvidence,validResultValue,isoDay,validEventDate,disciplineSettings,rectifiedResult,validateLinkedCorrection,competitionMode,allowsKind,VIDEO_LIMIT,VIDEO_CHUNK,videoMime,validVideoHeader,byteRange,isCup,championNames,validateNewOfficial} from '../../../lib/rules.js';
+import {bestMark,remainingDays,challengeAction,decodeEvidence,validResultValue,isoDay,validEventDate,disciplineSettings,rectifiedResult,validateLinkedCorrection,competitionMode,allowsKind,VIDEO_LIMIT,VIDEO_CHUNK,videoMime,validVideoHeader,byteRange,isCup,championNames,validateNewOfficial,validComment} from '../../../lib/rules.js';
 export const dynamic='force-dynamic';
 export const runtime='nodejs';
 const fail=(s,msg)=>Response.json({error:msg},{status:s});
@@ -77,7 +77,7 @@ export async function GET(req){
  try{
   const user=await authenticatedUser();if(!user)return fail(401,'Ingresá con tu correo.');
   const c=db(), p=await profileFor(c,user.id), admin=isAdmin(user), id=new URL(req.url).searchParams.get('evidence');
-  if(!p&&!admin)return Response.json({user:{id:user.id,email:user.email,name:'',admin:false},disciplines:[],participants:[],results:[],challenges:[],hall:[]},{headers:{'Cache-Control':'private, no-store'}});
+  if(!p&&!admin)return Response.json({user:{id:user.id,email:user.email,name:'',admin:false},disciplines:[],participants:[],results:[],challenges:[],hall:[],comments:[]},{headers:{'Cache-Control':'private, no-store'}});
   if(id){
     if(!uid.test(id))return fail(400,'Prueba inválida.');
     const r=(await c.query('SELECT r.evidence_mime,r.manual_no_evidence,r.athlete_id,r.submitted_by,r.status, v.mime AS video_mime,octet_length(v.bytes) AS size,EXISTS(SELECT 1 FROM er_result_members m WHERE m.result_id=r.id AND m.profile_id=$2) AS teammate FROM er_results r LEFT JOIN er_result_videos v ON v.result_id=r.id WHERE r.id=$1',[id,user.id])).rows[0];
@@ -103,11 +103,12 @@ export async function GET(req){
     const image=(await c.query('SELECT evidence FROM er_results WHERE id=$1',[id])).rows[0];
     return new Response(image.evidence,{headers});
   }
-  const [ds,rs,ps,cs]=await Promise.all([
+  const [ds,rs,ps,cs,cm]=await Promise.all([
     c.query('SELECT d.*, (EXISTS(SELECT 1 FROM er_results r WHERE r.discipline_id=d.id) OR EXISTS(SELECT 1 FROM er_challenges ch WHERE ch.discipline_id=d.id)) AS has_history, EXISTS(SELECT 1 FROM er_results mr WHERE mr.discipline_id=d.id AND (mr.kind=\'mark\' OR mr.value IS NOT NULL)) AS has_measured_history FROM er_disciplines d WHERE d.active ORDER BY d.id'),
     c.query('SELECT '+cols+' FROM er_results r JOIN er_profiles p ON p.id=r.athlete_id LEFT JOIN er_profiles dp ON dp.id=r.defeated_id JOIN er_profiles sp ON sp.id=r.submitted_by WHERE r.status=\'approved\' OR r.athlete_id=$1 OR r.submitted_by=$1 OR EXISTS(SELECT 1 FROM er_result_members m WHERE m.result_id=r.id AND m.profile_id=$1) OR $2 ORDER BY r.event_at DESC,r.created_at DESC',[user.id,admin]),
     c.query('SELECT id,name FROM er_profiles ORDER BY name'),
-    c.query('SELECT c.*,p.name AS champion_name FROM er_challenges c JOIN er_profiles p ON p.id=c.champion_id WHERE c.challenger_id=$1 OR c.champion_id=$1 ORDER BY c.created_at DESC',[user.id])
+    c.query('SELECT c.*,p.name AS champion_name FROM er_challenges c JOIN er_profiles p ON p.id=c.champion_id WHERE c.challenger_id=$1 OR c.champion_id=$1 ORDER BY c.created_at DESC',[user.id]),
+    c.query('SELECT m.id,m.discipline_id,m.kind,m.body,m.created_at,m.hidden,m.moderated_at,p.name AS author_name,d.name AS discipline_name FROM er_comments m JOIN er_profiles p ON p.id=m.author_id JOIN er_disciplines d ON d.id=m.discipline_id WHERE NOT m.hidden OR $1::boolean ORDER BY m.created_at DESC,m.id DESC',[admin])
   ]);
   const disciplines=ds.rows.map(d=>{
     const rows=rs.rows.filter(r=>r.discipline_id===d.id&&r.status==='approved');
@@ -119,7 +120,7 @@ export async function GET(req){
   const tallies=new Map();
   for(const r of rs.rows.filter(r=>r.kind==='crown'&&r.status==='approved')){for(const [id,name] of [[r.athlete_id,r.athlete_name],...(r.co_champion_ids||[]).map((id,i)=>[id,r.co_champion_names[i]])]){const data=tallies.get(id)||{id,name,wins:0};data.wins++;tallies.set(id,data);}}
   const hall=[...tallies.values()].sort((a,b)=>b.wins-a.wins||a.name.localeCompare(b.name,'es')).slice(0,3);
-  return Response.json({user:{id:user.id,email:user.email,name:p?.name??'',admin},disciplines,participants:ps.rows,results:rs.rows, challenges:cs.rows,hall},{headers:{'Cache-Control':'private, no-store'}});
+  return Response.json({user:{id:user.id,email:user.email,name:p?.name??'',admin},disciplines,participants:ps.rows,results:rs.rows, challenges:cs.rows,hall,comments:cm.rows},{headers:{'Cache-Control':'private, no-store'}});
  }catch(e){return respondError(e);}
 }
 export async function POST(req){
@@ -133,7 +134,29 @@ export async function POST(req){
     await db().query('INSERT INTO er_profiles (id,name) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET name=EXCLUDED.name',[user.id,name]);return Response.json({ok:true});
   }
   const result=await transaction(async c=>{
-   await requireProfile(c,user);
+   const profile=await requireProfile(c,user);
+   if(b.action==='comment_add'){
+     const d=await disciplineFor(c,b.discipline_id),kind=b.kind;
+     if(!['mark','crown'].includes(kind))throw bad('Tipo de conversación inválido.');
+     ensureKind(d,kind);
+     let body;try{body=validComment(b.body)}catch(e){throw bad(e.message)}
+     // Serialize a member's writes for a modest spam limit.
+     await c.query('SELECT pg_advisory_xact_lock(18425,hashtext($1))',[user.id]);
+     const recent=(await c.query("SELECT count(*)::int AS n FROM er_comments WHERE author_id=$1 AND created_at>now()-interval '1 minute'",[user.id])).rows[0].n;
+     if(recent>=10)throw bad('Esperá un minuto antes de publicar más comentarios.',429);
+     const comment=(await c.query('INSERT INTO er_comments(discipline_id,kind,author_id,body) VALUES($1,$2,$3,$4) RETURNING id,discipline_id,kind,body,created_at,hidden,moderated_at',[d.id,kind,user.id,body])).rows[0];
+     return {comment:{...comment,author_name:profile.name,discipline_name:d.name}};
+   }
+   if(b.action==='comment_moderate'){
+     needAdmin(user);
+     if(!uid.test(b.id??'')||typeof b.hidden!=='boolean')throw bad('Comentario o acción inválidos.');
+     const row=(await c.query('SELECT id,hidden FROM er_comments WHERE id=$1 FOR UPDATE',[b.id])).rows[0];
+     if(!row)throw bad('No se encontró el comentario.',404);
+     if(row.hidden===b.hidden)return {id:row.id};
+     const updated=(await c.query('UPDATE er_comments SET hidden=$2,moderated_by=$3,moderated_at=now() WHERE id=$1 RETURNING id,hidden,moderated_at',[row.id,b.hidden,user.id])).rows[0];
+     await c.query('INSERT INTO er_comment_moderation(comment_id,actor_id,action) VALUES($1,$2,$3)',[row.id,user.id,b.hidden?'hide':'restore']);
+     return {comment:updated};
+   }
    if(b.action==='video_start'){
      const mime=videoMime(b.mime),total=Number(b.total);
      if(!mime||!Number.isInteger(total)||total<12||total>VIDEO_LIMIT)throw bad('Elegí un video MP4, MOV o WebM de hasta 20 MB.');
@@ -300,4 +323,5 @@ export async function POST(req){
   return Response.json({ok:true,...result});
  }catch(e){return respondError(e);}
 }
+
 

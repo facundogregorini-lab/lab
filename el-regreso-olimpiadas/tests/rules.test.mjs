@@ -122,3 +122,15 @@ test('desafío abierto puede reenviarse sin crear otro; corona propia o resultad
  assert.equal(challengeAction(crown,'a',previous,now).action,'own');
  assert.equal(challengeAction(null,'b',previous,now).action,'unavailable');
 });
+
+
+test('comentarios validan texto no vacío y tamaño; hilos de récord y corona se separan',async()=>{
+ const {validComment,threadComments,COMMENT_LIMIT}=await import('../lib/rules.js');
+ assert.equal(validComment('  ¡Vamos!  '),'¡Vamos!');
+ assert.throws(()=>validComment('   '),/Escribí/);
+ assert.throws(()=>validComment('x'.repeat(COMMENT_LIMIT+1)),/600/);
+ assert.equal(validComment('<script>test</script>'),'<script>test</script>'); // React renders this as text.
+ const comments=[{id:'1',discipline_id:2,kind:'mark',hidden:false},{id:'2',discipline_id:2,kind:'crown',hidden:false},{id:'3',discipline_id:2,kind:'mark',hidden:true},{id:'4',discipline_id:3,kind:'mark',hidden:false}];
+ assert.deepEqual(threadComments(comments,2,'mark').map(c=>c.id),['1']);
+ assert.deepEqual(threadComments(comments,2,'crown').map(c=>c.id),['2']);
+});

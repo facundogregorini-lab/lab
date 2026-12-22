@@ -2,13 +2,13 @@
 import {useEffect,useState,useRef,useCallback} from 'react';
 import {createAuthClient} from '@neon/auth/next';
 import InstallApp from './install-app.js';
-import {rankedMarks,competitionMode,allowsKind,crownChallengeMessage,VIDEO_LIMIT,VIDEO_CHUNK,videoMime,isCup,championNames,validateNewOfficial} from '../lib/rules.js';
+import {rankedMarks,competitionMode,allowsKind,crownChallengeMessage,VIDEO_LIMIT,VIDEO_CHUNK,videoMime,isCup,championNames,validateNewOfficial,COMMENT_LIMIT,threadComments} from '../lib/rules.js';
 const auth=createAuthClient();
 const fmt=(v,unit='')=>v===null||v===undefined?'—':(Number(v).toLocaleString('es-AR',{maximumFractionDigits:3})+(unit?' '+unit:''));
 const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Argentina/Buenos_Aires',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const statusLabel={pending:'Pendiente del Comité',approved:'Validado',rejected:'Rechazado',revoked:'Rectificado / anulado'};
 function Icon({name,size=20}) {
- const paths={trophy:<><path d="M8 21h8M12 17v4M7 4h10v7a5 5 0 0 1-10 0zM7 6H3v3a4 4 0 0 0 4 4M17 6h4v3a4 4 0 0 1-4 4"/></>, crown:<><path d="m2 7 5 5 5-8 5 8 5-5-3 12H5L2 7zM5 22h14"/></>,medal:<><circle cx="12" cy="15" r="5"/><path d="m7 12-4-9h6l3 7 3-7h6l-4 9"/></>,person:<><circle cx="12" cy="7" r="4"/><path d="M4 21v-3a8 8 0 0 1 16 0v3"/></>,plus:<path d="M12 5v14M5 12h14"/>,clock:<><circle cx="12" cy="14" r="8"/><path d="M12 14V9M9 2h6M12 2v4M18 6l2-2"/></>,shield:<><path d="m12 3 8 3v6a9 9 0 0 1-8 9 9 9 0 0 1-8-9V6z"/><path d="m8 12 3 3 5-6"/></>,cross:<path d="m6 6 12 12M18 6 6 18"/>,camera:<><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="4"/></>};
+ const paths={trophy:<><path d="M8 21h8M12 17v4M7 4h10v7a5 5 0 0 1-10 0zM7 6H3v3a4 4 0 0 0 4 4M17 6h4v3a4 4 0 0 1-4 4"/></>, crown:<><path d="m2 7 5 5 5-8 5 8 5-5-3 12H5L2 7zM5 22h14"/></>,medal:<><circle cx="12" cy="15" r="5"/><path d="m7 12-4-9h6l3 7 3-7h6l-4 9"/></>,person:<><circle cx="12" cy="7" r="4"/><path d="M4 21v-3a8 8 0 0 1 16 0v3"/></>,plus:<path d="M12 5v14M5 12h14"/>,clock:<><circle cx="12" cy="14" r="8"/><path d="M12 14V9M9 2h6M12 2v4M18 6l2-2"/></>,shield:<><path d="m12 3 8 3v6a9 9 0 0 1-8 9 9 9 0 0 1-8-9V6z"/><path d="m8 12 3 3 5-6"/></>,cross:<path d="m6 6 12 12M18 6 6 18"/>,comment:<path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H7l-4 3V11.5A7.5 7.5 0 0 1 10.5 4h2a7.5 7.5 0 0 1 7.5 7.5Z"/>,camera:<><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="4"/></>};
  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>
 }
 async function api(data){const r=await fetch('/api/olympics',data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{cache:'no-store'});const j=await r.json().catch(()=>({error:r.status===413?'La prueba es demasiado grande.':'No se pudo completar la operación.'}));if(!r.ok)throw Object.assign(new Error(j.error||'No se pudo completar la operación.'),{status:r.status});return j;}
@@ -190,14 +190,48 @@ function OfficialHolders({disciplines,openModal}){
  })}{!disciplines.some(d=>allowsKind(d,kind))&&<p className="muted">No hay disciplinas habilitadas.</p>}</section>)}
  </section>
 }
-function Committee({data,pending,recordRow,openModal,section,setSection}){
+function commentDate(value){
+ const date=new Date(value);
+ return Number.isNaN(date.getTime())?'':new Intl.DateTimeFormat('es-AR',{timeZone:'America/Argentina/Buenos_Aires',dateStyle:'short',timeStyle:'short'}).format(date);
+}
+function CommentEntry({comment}){
+ const initial=comment.author_name?.trim().charAt(0).toUpperCase()||'·';
+ return <div className="comment-entry"><span className="comment-avatar" aria-hidden="true">{initial}</span><div className="comment-content"><div className="comment-meta"><b>{comment.author_name}</b><time dateTime={comment.created_at}>{commentDate(comment.created_at)}</time></div><p>{comment.body}</p></div></div>;
+}
+function CommentThread({d,kind,comments,onPost,onRefresh,collapsible=false}){
+ const [open,O]=useState(!collapsible),[body,B]=useState(''),[busy,W]=useState(false),[err,X]=useState('');
+ const entries=threadComments(comments,d.id,kind);
+ const threadId='comments-'+kind+'-'+d.id;
+ async function post(e){
+   e.preventDefault();if(!body.trim()||busy)return;W(true);X('');
+   try{await onPost({discipline_id:d.id,kind,body});B('')}catch(e){X(e.message)}finally{W(false)}
+ }
+ return <section className={'comment-thread'+(collapsible?' collapsible':'')} aria-label={'Comentarios de '+d.name}>
+ {collapsible?<button type="button" className="comment-toggle" aria-expanded={open} aria-controls={threadId} onClick={()=>{O(!open);if(!open)onRefresh()}}><Icon name="comment" size={18}/><b>Comentarios</b><span className="comment-count">{entries.length}</span><span className="comment-chevron" aria-hidden="true">{open?'⌃':'⌄'}</span></button>:<h4 className="comment-heading"><Icon name="comment" size={18}/> Comentarios <span className="comment-count">{entries.length}</span></h4>}
+ {open&&<div className="comment-panel" id={threadId}>
+ <form className="comment-form" onSubmit={post}><textarea required maxLength={COMMENT_LIMIT} value={body} onChange={e=>B(e.target.value)} placeholder="Escribí un comentario…" aria-label="Escribí un comentario" rows={2}/><div className="comment-submit"><small>{body.length}/{COMMENT_LIMIT}</small><button type="submit" className="primary" disabled={busy||!body.trim()}>{busy?'Publicando…':'Comentar'}</button></div>{err&&<div className="error" role="alert">{err}</div>}</form>
+ <div className="comment-feed" aria-live="polite">{entries.length?entries.map(c=><CommentEntry key={c.id} comment={c}/>):<p className="comment-empty">Todavía no hay comentarios. ¡Abrí la conversación!</p>}</div>
+ </div>}
+ </section>;
+}
+function CommentModeration({comments,onModerate}){
+ const [filter,F]=useState('all'),[busy,B]=useState(null),[err,X]=useState('');
+ const entries=comments.filter(c=>filter==='all'||(filter==='hidden'?c.hidden:!c.hidden));
+ async function moderate(c){B(c.id);X('');try{await onModerate(c.id,!c.hidden)}catch(e){X(e.message)}finally{B(null)}}
+ return <section className="moderation-section"><div className="committee-heading"><div><h3>Moderación de comentarios</h3><p>Los comentarios se publican directamente. Ocultá o restaurá los que necesites.</p></div></div>
+ <div className="moderation-filters" aria-label="Filtrar comentarios">{[['all','Todos'],['visible','Visibles'],['hidden','Ocultos']].map(([v,label])=><button key={v} type="button" className={filter===v?'primary':'secondary'} onClick={()=>F(v)} aria-pressed={filter===v}>{label}</button>)}</div>
+ {err&&<div className="error" role="alert">{err}</div>}
+ {entries.length?entries.map(c=><article className={'moderation-card'+(c.hidden?' hidden-comment':'')} key={c.id}><div className="moderation-context"><span>{c.kind==='mark'?'Récord':'Corona'} · {c.discipline_name}</span><span className={'status '+(c.hidden?'revoked':'approved')}>{c.hidden?'Oculto':'Publicado'}</span></div><CommentEntry comment={c}/><button type="button" className="secondary small" disabled={busy!==null} onClick={()=>moderate(c)}>{busy===c.id?'Guardando…':c.hidden?'Restaurar comentario':'Ocultar comentario'}</button></article>):<div className="empty">No hay comentarios {filter==='hidden'?'ocultos':filter==='visible'?'visibles':''}.</div>}
+ </section>;
+}
+function Committee({data,pending,recordRow,openModal,section,setSection,onModerate}){
  const [sport,S]=useState('all'),[query,Q]=useState(''),[status,T]=useState('all');
  const official=data.results.filter(r=>r.status==='approved');
  const archived=data.results.filter(r=>['rejected','revoked'].includes(r.status));
  const results=(section==='pending'?pending:section==='records'?[...official,...archived]:[]).filter(r=>(sport==='all'||r.discipline_id===Number(sport))&&(section!=='records'||status==='all'||r.status===status)&&(!query.trim()||[r.athlete_name,r.defeated_name,data.disciplines.find(d=>d.id===r.discipline_id)?.name].some(x=>x?.toLocaleLowerCase('es').includes(query.trim().toLocaleLowerCase('es')))));
  return <div className="committee-panel">
- <div className="committee-tabs" aria-label="Gestión del Comité">{[['holders','Titulares',null],['pending','Solicitudes',pending.length],['records','Registros',official.length+archived.length],['disciplines','Disciplinas',data.disciplines.length]].map(([key,label,count])=><button key={key} className={section===key?'active':''} aria-pressed={section===key} onClick={()=>{setSection(key);S('all');Q('');T('all')}}><span>{label}</span>{count!==null&&<b>{count}</b>}</button>)}</div>
- {section==='holders'?<OfficialHolders disciplines={data.disciplines} openModal={openModal}/>:section==='disciplines'?<><div className="committee-heading"><div><h3>Disciplinas olímpicas</h3><p>Definí sus reglas de medición.</p></div><button className="primary" onClick={()=>openModal({type:'discipline'})}><Icon name="plus" size={17}/> Nueva disciplina</button></div>{data.disciplines.map(d=><article className="history-row" key={d.id}><span className="sport-icon">{d.icon}</span><div className="grow"><b>{d.name}</b><div className="muted">{d.metric}{d.unit?' · '+d.unit:''}</div><span className={'mode-tag '+competitionMode(d)}>{modeLabel[competitionMode(d)]}</span></div><button className="secondary small" onClick={()=>openModal({type:'discipline',d})}>Editar</button></article>)}</>:<>
+ <div className="committee-tabs" aria-label="Gestión del Comité">{[['holders','Titulares',null],['pending','Solicitudes',pending.length],['records','Registros',official.length+archived.length],['disciplines','Disciplinas',data.disciplines.length],['comments','Comentarios',data.comments?.filter(c=>!c.hidden).length||0]].map(([key,label,count])=><button key={key} className={section===key?'active':''} aria-pressed={section===key} onClick={()=>{setSection(key);S('all');Q('');T('all')}}><span>{label}</span>{count!==null&&<b>{count}</b>}</button>)}</div>
+ {section==='comments'?<CommentModeration comments={data.comments||[]} onModerate={onModerate}/>:section==='holders'?<OfficialHolders disciplines={data.disciplines} openModal={openModal}/>:section==='disciplines'?<><div className="committee-heading"><div><h3>Disciplinas olímpicas</h3><p>Definí sus reglas de medición.</p></div><button className="primary" onClick={()=>openModal({type:'discipline'})}><Icon name="plus" size={17}/> Nueva disciplina</button></div>{data.disciplines.map(d=><article className="history-row" key={d.id}><span className="sport-icon">{d.icon}</span><div className="grow"><b>{d.name}</b><div className="muted">{d.metric}{d.unit?' · '+d.unit:''}</div><span className={'mode-tag '+competitionMode(d)}>{modeLabel[competitionMode(d)]}</span></div><button className="secondary small" onClick={()=>openModal({type:'discipline',d})}>Editar</button></article>)}</>:<>
  <div className="committee-heading"><div><h3>{section==='pending'?'Solicitudes pendientes':'Registros del Comité'}</h3><p>{section==='pending'?'Revisá la prueba y aprobá o rechazá cada solicitud.':'Consultá y rectificá las marcas y coronas ya registradas.'}</p></div></div>
  <div className="committee-filters"><label>Buscar<input type="search" placeholder="Nombre o disciplina" value={query} onChange={e=>Q(e.target.value)}/></label><label>Disciplina<select value={sport} onChange={e=>S(e.target.value)}><option value="all">Todas</option>{data.disciplines.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label>{section==='records'&&<label>Estado<select value={status} onChange={e=>T(e.target.value)}><option value="all">Todos</option><option value="approved">Validados</option><option value="rejected">Rechazados</option><option value="revoked">Anulados</option></select></label>}</div>
  {results.length?results.map(r=>recordRow(r,true)):<div className="empty">{section==='pending'&&!pending.length?'No hay solicitudes pendientes.':'No se encontraron registros.'}</div>}
@@ -205,26 +239,27 @@ function Committee({data,pending,recordRow,openModal,section,setSection}){
  </div>
 }
 function formatDate(value){return value?String(value).slice(0,10).split('-').reverse().join('/'):'—'}
-function RecordList({disciplines,results,onRegister,onTime,onProof}){
+function RecordList({disciplines,results,onRegister,onTime,onProof,comments,onPost,onRefresh}){
  const [expanded,E]=useState(null),[history,H]=useState(null);
  const records=disciplines.filter(d=>allowsKind(d,'mark'));
  return <section className="record-list" aria-label="Disciplinas con récords">{records.map(d=>{
- const r=d.record,open=expanded===d.id,tableOpen=history===d.id;
+ const r=d.record,open=expanded===d.id,tableOpen=history===d.id,commentCount=threadComments(comments,d.id,'mark').length;
  const ranking=tableOpen?rankedMarks(results.filter(item=>item.discipline_id===d.id),d.direction):[];
  return <article className={'record-item'+(open?' expanded':'')} key={d.id}>
- <button className="record-trigger" aria-expanded={open} aria-controls={'record-detail-'+d.id} onClick={()=>{E(open?null:d.id);H(null)}}>
- <span className="sport-icon">{d.icon}</span><span className="record-name"><b>{d.name}</b><small>{r?<><span className="holder-label">Récord de </span>{r.athlete_name}</>:'Sin récord todavía'}</small></span>
+ <button className="record-trigger" aria-expanded={open} aria-controls={'record-detail-'+d.id} onClick={()=>{E(open?null:d.id);H(null);if(!open)onRefresh()}}>
+ <span className="sport-icon">{d.icon}</span><span className="record-name"><b>{d.name}</b><small>{r?<><span className="holder-label">Récord de </span>{r.athlete_name}</>:'Sin récord todavía'}</small>{commentCount>0&&<small className="record-comment-count"><Icon name="comment" size={12}/> {commentCount} {commentCount===1?'comentario':'comentarios'}</small>}</span>
  <strong className="record-value">{r?<>{fmt(r.value)}{d.unit&&<small>{d.unit}</small>}</>:'—'}</strong><span className="record-chevron" aria-hidden="true">{open?'⌃':'⌄'}</span></button>
  {open&&<div className="record-detail" id={'record-detail-'+d.id}>
  {r?<div className="record-detail-head"><div><small>POSEEDOR DEL RÉCORD</small><h3>{r.athlete_name}</h3><p>{d.metric} · {formatDate(r.event_at)}</p></div><strong className="record-value">{fmt(r.value)}{d.unit&&<small>{d.unit}</small>}</strong></div>:<p className="record-no-mark">{d.metric}. Sé la primera persona en registrar una marca.</p>}
  <div className="record-cta-row"><button className="primary" onClick={()=>d.stopwatch?onTime(d):onRegister(d)}>{d.stopwatch?<><Icon name="clock" size={17}/>{r?'Desafiar récord':'Medir mi marca'}</>:<><Icon name="plus" size={17}/> Crear registro</>}</button><button className="secondary" aria-expanded={tableOpen} onClick={()=>H(tableOpen?null:d.id)}>{tableOpen?'Ocultar tabla':'Tabla histórica'}</button></div>
  {tableOpen&&<section className="record-history"><h4>Tabla histórica · {d.name}</h4>{ranking.length?<table><thead><tr><th scope="col">#</th><th scope="col">Participante</th><th scope="col">Marca</th><th scope="col">Fecha</th></tr></thead><tbody>{ranking.map((item,index)=><tr key={item.id}><td>{index+1}</td><td><button className="table-person" onClick={()=>onProof(item,d)}>{item.athlete_name}</button></td><td>{fmt(item.value,d.unit)}</td><td>{formatDate(item.event_at)}</td></tr>)}</tbody></table>:<p className="muted">Todavía no hay marcas aprobadas.</p>}</section>}
   {r&&<figure className="record-picture"><figcaption><Icon name="camera" size={15}/>{r.manual_no_evidence?'Registro oficial':r.video_mime?'Video oficial del récord':'Foto oficial del récord'}</figcaption>{r.video_mime||r.manual_no_evidence?<Evidence r={r}/>:<button className="photo-open" aria-label={'Ver prueba del récord de '+r.athlete_name} onClick={()=>onProof(r,d)}><Evidence r={r} alt={'Prueba del récord de '+r.athlete_name}/></button>}{r.note&&<p>{r.note}</p>}</figure>}
+ <CommentThread d={d} kind="mark" comments={comments} onPost={onPost} onRefresh={onRefresh}/>
  </div>}
  </article>
  })}{!records.length&&<div className="empty">Todavía no hay disciplinas con marcas medibles.</div>}</section>
 }
-function CrownList({disciplines,openModal}){
+function CrownList({disciplines,openModal,comments,onPost,onRefresh}){
  disciplines=disciplines.filter(d=>allowsKind(d,'crown'));
  if(!disciplines.length)return <div className="empty">Todavía no hay disciplinas habilitadas para coronas.</div>;
  return <div className="sport-grid crown-list">{disciplines.map(d=>{
@@ -234,13 +269,22 @@ function CrownList({disciplines,openModal}){
  <header><span className="sport-icon">{d.icon}</span><div><h3>{d.name}</h3><p>Campeonato</p></div></header>
  <div className={'crown'+(c?' has-holder':'')}><Icon name="crown" size={24}/><div className="grow"><small>CORONA {c?'VIGENTE':'VACANTE'}</small><b>{c?championNames(c):d.lastCrown?championNames(d.lastCrown):'Por conquistar'}</b><p className={c?.days<=7?'soon':''}>{c?'Vence en '+c.days+' días':d.lastCrown?'Últimos campeones · corona vencida':'Nadie la ganó aún'}</p></div>
  {c?(own?<span className="own-crown">Tu corona</span>:<><button className="challenge crown-challenge" onClick={()=>openModal({type:'challenge',d})}>⚔️ Desafiar</button>{action==='resend'&&<p className="challenge-hint">Desafío abierto · podés reenviarlo por WhatsApp</p>}{action==='pending'&&<p className="challenge-hint">Resultado pendiente del Comité</p>}</>):<button className="challenge" onClick={()=>openModal({type:'submit',d,kind:'crown',onlyKind:'crown'})}>Conquistar</button>}
- </div><div className="sport-actions"><button className="text-button" onClick={()=>openModal({type:'submit',d,kind:'crown',onlyKind:'crown'})}>+ Registrar corona</button><button className="text-button" onClick={()=>openModal({type:'history',d,kind:'crown'})}>Historial →</button></div></article>
+ </div><div className="sport-actions"><button className="text-button" onClick={()=>openModal({type:'submit',d,kind:'crown',onlyKind:'crown'})}>+ Registrar corona</button><button className="text-button" onClick={()=>openModal({type:'history',d,kind:'crown'})}>Historial →</button></div><CommentThread d={d} kind="crown" comments={comments} onPost={onPost} onRefresh={onRefresh} collapsible/></article>
  })}</div>
 }
 function App(){
  const [data,D]=useState(null),[loading,L]=useState(true),[error,X]=useState(''),[tab,T]=useState('records'),[committeeSection,CS]=useState('holders'),[modal,M]=useState(null),[toast,Q]=useState('');
  const refresh=useCallback(async()=>{try{D(await api());X('')}catch(e){if(e.status===401){D(null);X('')}else X(e.message)}finally{L(false)}},[]);
  useEffect(()=>{if(new URLSearchParams(location.search).has('invitacion')){history.replaceState(null,'',location.pathname)}refresh()},[refresh]);useEffect(()=>{if(!toast)return;const t=setTimeout(()=>Q(''),4500);return()=>clearTimeout(t)},[toast]);
+ async function postComment(fields){
+   const {comment}=await api({action:'comment_add',...fields});
+   if(comment)D(prev=>prev?{...prev,comments:[comment,...(prev.comments||[]).filter(c=>c.id!==comment.id)]}:prev);
+ }
+ async function moderateComment(id,hidden){
+   const {comment}=await api({action:'comment_moderate',id,hidden});
+   D(prev=>prev?{...prev,comments:(prev.comments||[]).map(c=>c.id===id?{...c,...comment,hidden}:c)}:prev);
+ }
+ useEffect(()=>{const onVisible=()=>{if(document.visibilityState==='visible')refresh()};document.addEventListener('visibilitychange',onVisible);return()=>document.removeEventListener('visibilitychange',onVisible)},[refresh]);
  const done=async(msg)=>{M(null);Q(msg);await refresh()};
  const showMark=(d,v)=>M({type:'submit',d,v,kind:'mark',onlyKind:'mark'});
  async function challenge(d){try{const r=await api({action:'challenge',discipline_id:d.id});const text=crownChallengeMessage({champion:r.champion,sport:d.name,challenger:data.user.name,url:location.origin});M({type:'share',d,champion:r.champion,text,existing:r.existing});await refresh()}catch(e){Q(e.message)}}
@@ -253,11 +297,11 @@ function App(){
  {data.user.admin&&<button className={"committee-cta"+(tab==="committee"?" current":"")} onClick={openCommittee}><span className="committee-symbol"><Icon name="shield" size={25}/></span><span className="grow"><b>Comité Olímpico</b><small>{pending.length?pending.length+" "+(pending.length===1?"solicitud pendiente":"solicitudes pendientes"):"Administrar marcas y disciplinas"}</small></span><span className="committee-arrow">{pending.length>0&&<em>{pending.length}</em>}<span>→</span></span></button>}
  <nav className="nav" aria-label="Secciones">{[['records','trophy','Récords'],['crowns','crown','Coronas'],['personal','person','Mis marcas'],['hall','medal','Salón de la Fama'],...(data.user.admin?[['committee','shield','Comité']]:[])].map(([k,ic,label])=><button key={k} className={tab===k?'selected':''} aria-current={tab===k?'page':undefined} onClick={()=>k==='committee'?openCommittee():T(k)}><Icon name={ic} size={17}/><span>{label}</span>{k==='committee'&&pending.length>0&&<em>{pending.length}</em>}</button>)}</nav>
  <main><div className="section-head"><div><h2>{{records:'Récords olímpicos',crowns:'Coronas vigentes',personal:'Mis marcas personales',hall:'Salón de la Fama',committee:'Comité Olímpico'}[tab]}</h2><p>{{records:'Las mejores marcas de El Regreso',crowns:'La gloria dura 365 días.',personal:'Superá tus propias marcas.',hall:'Los tres mayores conquistadores de coronas',committee:'Validaciones, pruebas y disciplinas'}[tab]}</p></div>{tab==='committee'?null:tab!=='hall'&&<button className="primary" onClick={()=>M({type:'submit',kind:tab==='crowns'?'crown':'mark',onlyKind:tab==='crowns'?'crown':tab==='records'?'mark':undefined})}><Icon name="plus" size={17}/> {tab==='crowns'?'Registrar corona':'Registrar marca'}</button>}</div>
- {tab==='records'&&<RecordList disciplines={data.disciplines} results={data.results} onRegister={showMark} onTime={d=>M({type:'timer',d})} onProof={(r,d)=>M({type:'proof',r,d})}/>}
- {tab==='crowns'&&<CrownList disciplines={data.disciplines} openModal={M}/>}
+ {tab==='records'&&<RecordList disciplines={data.disciplines} results={data.results} onRegister={showMark} onTime={d=>M({type:'timer',d})} onProof={(r,d)=>M({type:'proof',r,d})} comments={data.comments||[]} onPost={postComment} onRefresh={refresh}/>}
+ {tab==='crowns'&&<CrownList disciplines={data.disciplines} openModal={M} comments={data.comments||[]} onPost={postComment} onRefresh={refresh}/>}
  {tab==='hall'&&<><div className="podium">{[0,1,2].map((i)=>{const h=data.hall[i];return <div className={'podium-card rank-'+i} key={i}><span className="rank">{['🥇','🥈','🥉'][i]}</span><h3>{h?.name||'Por conquistar'}</h3><strong>{h?.wins||0}</strong><small>coronas históricas</small></div>})}</div><p className="foot-note">Se cuentan todas las coronas aprobadas, incluso las que ya vencieron.</p></>}
  {tab==='personal'&&<><div className="personal-grid">{data.disciplines.map(d=><div key={d.id} className="personal-card"><span>{d.icon} {d.name}</span><b>{allowsKind(d,'mark')?fmt(d.personal?.value,d.unit):data.results.filter(r=>r.discipline_id===d.id&&(r.athlete_id===data.user.id||r.co_champion_ids?.includes(data.user.id))&&r.kind==='crown'&&r.status==='approved').length+' coronas'}</b>{competitionMode(d)==='both'&&<small>{data.results.filter(r=>r.discipline_id===d.id&&(r.athlete_id===data.user.id||r.co_champion_ids?.includes(data.user.id))&&r.kind==='crown'&&r.status==='approved').length} coronas</small>}</div>)}</div><h3 className="subheading">Mi historial</h3>{data.results.filter(r=>r.athlete_id===data.user.id||r.co_champion_ids?.includes(data.user.id)).map(r=>recordRow(r))}{!data.results.some(r=>r.athlete_id===data.user.id||r.co_champion_ids?.includes(data.user.id))&&<div className="empty">Todavía no tenés marcas. ¡Registrá la primera!</div>}{data.challenges.filter(c=>c.challenger_id===data.user.id).length>0&&<><h3 className="subheading">Mis desafíos</h3>{data.challenges.filter(c=>c.challenger_id===data.user.id).map(c=><div key={c.id} className="history-row"><div className="grow"><b>{data.disciplines.find(d=>d.id===c.discipline_id)?.name} · {c.champion_name}</b><p className="muted">{c.status==='open'?'Esperando resultado':c.status==='submitted'?'Pendiente del Comité':'Resuelto'}</p></div>{c.status==='open'&&allowsKind(data.disciplines.find(d=>d.id===c.discipline_id),'crown')&&<button className="secondary" onClick={()=>M({type:'submit',d:data.disciplines.find(d=>d.id===c.discipline_id),kind:'crown',onlyKind:'crown'})}>Registrar victoria</button>}</div>)}</>}</>}
- {tab==='committee'&&data.user.admin&&<Committee data={data} pending={pending} recordRow={recordRow} openModal={M} section={committeeSection} setSection={CS}/>}
+ {tab==='committee'&&data.user.admin&&<Committee data={data} pending={pending} recordRow={recordRow} openModal={M} section={committeeSection} setSection={CS} onModerate={moderateComment}/>}
  </main><footer><Icon name="shield" size={15}/> Todas las marcas requieren aprobación del Comité Olímpico.</footer>
  </>}
  {toast&&<div role="status" className="toast">{toast}</div>}
@@ -277,4 +321,5 @@ function App(){
  </div>
 }
 export default App;
+
 

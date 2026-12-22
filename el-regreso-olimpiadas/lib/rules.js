@@ -113,3 +113,15 @@ export function validateNewOfficial(kind,value,eventAt,d,current){
  }
  if(kind==='crown'&&current&&eventAt<String(current.event_at).slice(0,10))throw new Error('La fecha no puede ser anterior a la del último campeón. Editá ese campeonato si querés corregirlo.');
 }
+
+
+export const COMMENT_LIMIT=600;
+export function validComment(body){
+ if(typeof body!=='string'||!body.trim())throw new Error('Escribí un comentario.');
+ const text=body.trim();
+ if(Array.from(text).length>COMMENT_LIMIT)throw new Error('El comentario puede tener hasta 600 caracteres.');
+ return text;
+}
+export function threadComments(comments,disciplineId,kind){
+ return (comments||[]).filter(c=>!c.hidden&&c.discipline_id===disciplineId&&c.kind===kind);
+}
