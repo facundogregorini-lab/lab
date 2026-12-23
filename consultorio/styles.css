@@ -264,7 +264,7 @@ figcaption{font-size:.92rem;color:var(--mute);padding-top:10px}
   :root{--hh:64px}
   body{font-size:16px}
   .top__cta{display:none}
-  .brand__txt small{display:none}
+  .brand__txt small:not(.brand__zona){display:none}
   .facts{margin-top:-40px}
   .facts__in{grid-template-columns:1fr 1fr}
   .fact{padding:20px 18px}
