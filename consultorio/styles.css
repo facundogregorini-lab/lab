@@ -175,6 +175,7 @@ figcaption{font-size:.92rem;color:var(--mute);padding-top:10px}
 .ba img{height:auto}
 .hyb{display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:12px;align-items:stretch}
 .hyb .ba{display:flex;align-items:center}
+.hyb .ba--final{grid-column:1/-1}
 
 /* Legacy & team */
 .legacy{display:grid;grid-template-columns:1.3fr .9fr;gap:clamp(32px,6vw,90px);align-items:center}
