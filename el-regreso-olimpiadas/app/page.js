@@ -3,7 +3,7 @@ import {useEffect,useState,useRef,useCallback} from 'react';
 import {createAuthClient} from '@neon/auth/next';
 import InstallApp from './install-app.js';
 import PushNotifications,{stopDevicePush} from './push-notifications.js';
-import {rankedMarks,competitionMode,allowsKind,crownChallengeMessage,VIDEO_LIMIT,VIDEO_CHUNK,videoMime,isCup,championNames,validateNewOfficial,COMMENT_LIMIT,threadComments,canAcceptChallenge,challengeStatus,challengeLink} from '../lib/rules.js';
+import {rankedMarks,competitionMode,allowsKind,crownChallengeMessage,VIDEO_LIMIT,VIDEO_CHUNK,videoMime,isCup,championNames,validateNewOfficial,COMMENT_LIMIT,threadComments,canAcceptChallenge,challengeStatus,challengeLink,currentCrownChallenges,isoDay} from '../lib/rules.js';
 const auth=createAuthClient();
 const fmt=(v,unit='')=>v===null||v===undefined?'—':(Number(v).toLocaleString('es-AR',{maximumFractionDigits:3})+(unit?' '+unit:''));
 const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Argentina/Buenos_Aires',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
@@ -262,13 +262,23 @@ function RecordList({disciplines,results,onRegister,onTime,onProof,comments,onPo
 }
 function ChallengeBoard({d,challenges,user,onAccept,focusChallenge}){
  const [busy,B]=useState(null),[error,X]=useState('');
- const current=challenges.filter(x=>x.discipline_id===d.id&&x.champion_id===d.crown?.athlete_id&&['open','submitted'].includes(x.status));
+ const current=currentCrownChallenges(d,challenges);
  if(!current.length)return null;
  async function accept(ch){
    if(!window.confirm(user.id===ch.champion_id?'¿Aceptás el desafío de '+ch.challenger_name+'?':'¿Confirmás que '+ch.champion_name+' aceptó el desafío de '+ch.challenger_name+' fuera de la app?'))return;
    B(ch.id);X('');try{await onAccept(ch.id)}catch(e){X(e.message)}finally{B(null)}
  }
- return <section className="challenge-board" aria-label={'Desafíos de '+d.name}><h4>Desafíos</h4>{current.map(ch=><div key={ch.id} id={'challenge-'+ch.id} className={'challenge-row'+(focusChallenge===ch.id?' focused':'')}><div className="challenge-players"><b>{ch.challenger_name} vs. {ch.champion_name}</b><span className={'challenge-state'+(ch.accepted_at?' is-accepted':'')}>{challengeStatus(ch)}</span></div>{canAcceptChallenge(ch,user)&&<button className="secondary small" disabled={busy!==null} onClick={()=>accept(ch)}>{busy===ch.id?'Confirmando…':user.id===ch.champion_id?'Aceptar desafío':'Confirmar aceptación'}</button>}</div>)}{error&&<p className="error" role="alert">{error}</p>}</section>
+ return <section className="challenge-board" aria-label={'Desafíos vigentes de '+d.name}>
+ <h4><span aria-hidden="true">⚔️</span> {current.length===1?'1 desafío vigente':current.length+' desafíos vigentes'}</h4>
+ <div className="challenge-entries">{current.map(ch=>{
+   const state=ch.status==='submitted'?'submitted':ch.accepted_at?'accepted':'open';
+   const date=ch.accepted_at||ch.created_at;
+   return <div key={ch.id} id={'challenge-'+ch.id} className={'challenge-row '+state+(focusChallenge===ch.id?' focused':'')}>
+    <div className="challenge-players"><span className={'challenge-state is-'+state}>{state==='accepted'&&<span aria-hidden="true">✓ </span>}{challengeStatus(ch)}</span><b>{ch.challenger_name} <span className="challenge-versus">vs.</span> {ch.champion_name}</b>
+    {date&&<time dateTime={date}>{ch.accepted_at?'Aceptado':'Registrado'} el {formatDate(isoDay(new Date(date)))}</time>}</div>
+    {canAcceptChallenge(ch,user)&&<button className="secondary small" disabled={busy!==null} onClick={()=>accept(ch)}>{busy===ch.id?'Confirmando…':user.id===ch.champion_id?'Aceptar desafío':'Confirmar aceptación'}</button>}
+   </div>
+ })}</div>{error&&<p className="error" role="alert">{error}</p>}</section>
 }
 function CrownList({disciplines,openModal,comments,onPost,onRefresh,initialDiscipline,initialComments,challenges,user,onAccept,focusChallenge}){
  disciplines=disciplines.filter(d=>allowsKind(d,'crown'));
@@ -279,8 +289,9 @@ function CrownList({disciplines,openModal,comments,onPost,onRefresh,initialDisci
  return <article id={'discipline-crown-'+d.id} className="sport-card" key={d.id}>
  <header><span className="sport-icon">{d.icon}</span><div><h3>{d.name}</h3><p>Campeonato</p></div></header>
  <div className={'crown'+(c?' has-holder':'')}><Icon name="crown" size={24}/><div className="grow"><small>CORONA {c?'VIGENTE':'VACANTE'}</small><b>{c?championNames(c):d.lastCrown?championNames(d.lastCrown):'Por conquistar'}</b><p className={c?.days<=7?'soon':''}>{c?'Vence en '+c.days+' días':d.lastCrown?'Últimos campeones · corona vencida':'Nadie la ganó aún'}</p></div>
- {c?(own?<span className="own-crown">Tu corona</span>:<><button className="challenge crown-challenge" onClick={()=>openModal({type:'challenge',d})}>⚔️ Desafiar</button>{action==='resend'&&<p className="challenge-hint">Pendiente de aceptación · podés reenviarlo por WhatsApp</p>}{action==='accepted'&&<p className="challenge-hint">✅ Desafío aceptado</p>}{action==='pending'&&<p className="challenge-hint">Resultado pendiente del Comité</p>}</>):<button className="challenge" onClick={()=>openModal({type:'submit',d,kind:'crown',onlyKind:'crown'})}>Conquistar</button>}
- </div><ChallengeBoard d={d} challenges={challenges} user={user} onAccept={onAccept} focusChallenge={focusChallenge}/><div className="sport-actions"><button className="text-button" onClick={()=>openModal({type:'submit',d,kind:'crown',onlyKind:'crown'})}>+ Registrar corona</button><button className="text-button" onClick={()=>openModal({type:'history',d,kind:'crown'})}>Historial →</button></div><CommentThread d={d} kind="crown" comments={comments} onPost={onPost} onRefresh={onRefresh} collapsible initialOpen={initialComments&&initialDiscipline===d.id}/></article>
+ {c&&<ChallengeBoard d={d} challenges={challenges} user={user} onAccept={onAccept} focusChallenge={focusChallenge}/>}
+ {c?(own?<span className="own-crown">Tu corona</span>:<button className="challenge crown-challenge" onClick={()=>openModal({type:'challenge',d})}>{action==='resend'?'Reenviar mi desafío':action==='accepted'||action==='pending'?'Ver mi desafío':'⚔️ Desafiar'}</button>):<button className="challenge" onClick={()=>openModal({type:'submit',d,kind:'crown',onlyKind:'crown'})}>Conquistar</button>}
+ </div><div className="sport-actions"><button className="text-button" onClick={()=>openModal({type:'submit',d,kind:'crown',onlyKind:'crown'})}>+ Registrar corona</button><button className="text-button" onClick={()=>openModal({type:'history',d,kind:'crown'})}>Historial →</button></div><CommentThread d={d} kind="crown" comments={comments} onPost={onPost} onRefresh={onRefresh} collapsible initialOpen={initialComments&&initialDiscipline===d.id}/></article>
  })}</div>
 }
 function App(){

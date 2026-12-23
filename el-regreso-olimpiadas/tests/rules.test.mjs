@@ -180,3 +180,20 @@ test('notificar aceptación con nombres y enlace exacto una única vez',async()=
  assert.equal(msg.url,'/?tab=crowns&discipline=3&challenge=uuid');
  assert.equal(activityMessage('challenge_accept','Comité',{id:'uuid',existing:true},{}),null);
 });
+
+test('coronas: todos ven desafíos vigentes, aceptados primero, sin mezclar coronas ni resueltos',async()=>{
+ const {currentCrownChallenges,challengeStatus}=await import('../lib/rules.js');
+ const d={id:3,competition_mode:'crown',crown:{athlete_id:'tomi'}};
+ const base={discipline_id:3,champion_id:'tomi',status:'open'};
+ const pending={...base,id:'facu',created_at:'2026-12-23T17:00:00Z'};
+ const accepted={...base,id:'air',created_at:'2026-12-23T16:02:00Z',accepted_at:'2026-12-23T16:47:00Z'};
+ const results=[pending,{...base,id:'old',status:'resolved'},{...base,id:'former',champion_id:'old-holder'},{...base,id:'other-sport',discipline_id:2},accepted];
+ const visible=currentCrownChallenges(d,results);
+ assert.deepEqual(visible.map(c=>c.id),['air','facu']);
+ assert.deepEqual(visible.map(challengeStatus),['Desafío aceptado','Pendiente de aceptación']);
+ assert.deepEqual(currentCrownChallenges({...d,crown:null},results),[]);
+ assert.deepEqual(currentCrownChallenges({...d,competition_mode:'record'},results),[]);
+ const submitted={...base,id:'result',status:'submitted',created_at:'2026-12-22T00:00:00Z'};
+ assert.deepEqual(currentCrownChallenges(d,[...results,submitted]).map(c=>c.id),['result','air','facu']);
+ assert.equal(results[0],pending);
+});

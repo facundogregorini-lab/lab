@@ -34,6 +34,14 @@ export function challengeStatus(ch){
  if(ch.status==='submitted')return 'Resultado pendiente del Comité';
  return ch.accepted_at?'Desafío aceptado':'Pendiente de aceptación';
 }
+// Visible to every signed-in participant; past holders and resolved challenges do not belong to the current crown.
+export function currentCrownChallenges(d,challenges=[]){
+ const crown=d?.crown;
+ if(!crown||!allowsKind(d,'crown'))return [];
+ const priority=ch=>ch.status==='submitted'?0:ch.accepted_at?1:2;
+ return challenges.filter(ch=>ch.discipline_id===d.id&&ch.champion_id===crown.athlete_id&&['open','submitted'].includes(ch.status))
+   .sort((a,b)=>priority(a)-priority(b)||String(b.created_at).localeCompare(String(a.created_at)));
+}
 export function challengeLink(origin,disciplineId,challengeId){
  const url=new URL('/',origin);url.searchParams.set('tab','crowns');url.searchParams.set('discipline',String(disciplineId));url.searchParams.set('challenge',challengeId);return url.toString();
 }
