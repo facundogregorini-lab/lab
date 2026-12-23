@@ -28,6 +28,9 @@ CREATE TABLE IF NOT EXISTS er_challenges (
  challenger_id text NOT NULL REFERENCES er_profiles(id),
  champion_id text NOT NULL REFERENCES er_profiles(id),
  created_at timestamptz NOT NULL DEFAULT now(),
+ accepted_at timestamptz,
+ accepted_by text REFERENCES er_profiles(id),
+ acceptance_source text CHECK (acceptance_source IN ('champion','committee','external-confirmation')),
  status text NOT NULL DEFAULT 'open' CHECK(status IN ('open','submitted','resolved')),
  CHECK(challenger_id <> champion_id)
 );
@@ -137,6 +140,7 @@ CREATE TABLE IF NOT EXISTS er_activity (
  title text NOT NULL,
  body text NOT NULL,
  url text NOT NULL DEFAULT '/',
+ dispatch_key_hash text,
  created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS er_push_deliveries (

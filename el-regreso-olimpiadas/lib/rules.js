@@ -25,13 +25,25 @@ export function challengeAllowed(crown,challenger,previous,now=new Date()){
  if(previous && new Date(previous.created_at).getTime()+YEAR_DAYS*DAY_MS>now.getTime()) return {ok:false,reason:'Ya desafiaste a este campeón en los últimos 365 días.',days:Math.ceil((new Date(previous.created_at).getTime()+YEAR_DAYS*DAY_MS-now.getTime())/DAY_MS)};
  return {ok:true};
 }
+// Only the authenticated champion, or the Committee for a manually assigned champion, may confirm.
+export function canAcceptChallenge(ch,user){
+ return !!(ch&&user&&ch.status==='open'&&!ch.accepted_at&&(ch.champion_id===user.id||(user.admin===true&&ch.champion_id.startsWith('manual:'))));
+}
+export function challengeStatus(ch){
+ if(ch.status==='resolved')return 'Resuelto';
+ if(ch.status==='submitted')return 'Resultado pendiente del Comité';
+ return ch.accepted_at?'Desafío aceptado':'Pendiente de aceptación';
+}
+export function challengeLink(origin,disciplineId,challengeId){
+ const url=new URL('/',origin);url.searchParams.set('tab','crowns');url.searchParams.set('discipline',String(disciplineId));url.searchParams.set('challenge',challengeId);return url.toString();
+}
 // Keep the challenge CTA available without creating duplicate annual challenges.
 export function challengeAction(crown,challenger,previous,now=new Date()){
  const eligibility=challengeAllowed(crown,challenger,previous,now);
  if(eligibility.ok)return {...eligibility,action:'new'};
  if(!crown||remainingDays(crown.event_at,now)<=0)return {...eligibility,action:'unavailable'};
  if(crown.athlete_id===challenger||crown.co_champion_ids?.includes(challenger))return {...eligibility,action:'own'};
- return {...eligibility,action:previous?.status==='open'?'resend':previous?.status==='submitted'?'pending':'wait'};
+ return {...eligibility,action:previous?.status==='open'?(previous.accepted_at?'accepted':'resend'):previous?.status==='submitted'?'pending':'wait'};
 }
 export function decodeEvidence(data){
   const match=typeof data==='string'&&data.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
@@ -69,7 +81,7 @@ export function disciplineSettings(input, existing, hasHistory=false){
  return {name,metric,direction,unit,icon,competition_mode,stopwatch:direction==='lower'&&unit==='s'};
 }
 export function crownChallengeMessage({champion,sport,challenger,url}){
- return ['👑⚔️ ¡DESAFÍO REAL DE EL REGRESO! ⚔️👑','',''+champion+', disfrutá esa corona mientras puedas… 😏',''+challenger+' te desafía oficialmente por la corona de '+sport+'.','','🏆 Una corona, dos aspirantes, ¡que gane el mejor! ¿Aceptás el reto?','','📸 El ganador deberá inmortalizar su victoria con una foto o video del destronamiento.','Nos vemos en la arena de El Regreso. 🔥','',''+url].join('\n');
+ return ['👑⚔️ ¡DESAFÍO REAL DE EL REGRESO! ⚔️👑','',''+champion+', disfrutá esa corona mientras puedas… 😏',''+challenger+' te desafía oficialmente por la corona de '+sport+'.','','🏆 Una corona, dos aspirantes, ¡que gane el mejor! ¿Aceptás el reto?','','📸 El ganador deberá inmortalizar su victoria con una foto o video del destronamiento.','Entrá al enlace para aceptar el desafío en la app.','Nos vemos en la arena de El Regreso. 🔥','',''+url].join('\n');
 }
 export function rectifiedResult(input,row,now=new Date()){
  const value=validResultValue(input.value===undefined?row.value:input.value,row.direction,row.kind);

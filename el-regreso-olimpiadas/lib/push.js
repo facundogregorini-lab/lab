@@ -15,6 +15,7 @@ export async function queueActivity(c,b,result,profile){
  const action=b.action;
  let context={};
  if(action==='challenge')context={discipline_id:Number(b.discipline_id),kind:'crown',discipline_name:result.sport};
+ else if(action==='challenge_accept'&&!result.existing)context={discipline_id:Number(result.discipline_id),kind:'crown',discipline_name:result.sport};
  else if(['submit','official_create','official_edit','review','rectify'].includes(action)){
    context=(await c.query('SELECT r.discipline_id,r.kind,r.value,r.status,d.name AS discipline_name,d.unit,p.name AS athlete_name FROM er_results r JOIN er_disciplines d ON d.id=r.discipline_id JOIN er_profiles p ON p.id=r.athlete_id WHERE r.id=$1',[result.id])).rows[0]||{};
  }else if(['discipline','edit_discipline'].includes(action)){
@@ -26,17 +27,17 @@ export async function queueActivity(c,b,result,profile){
  await c.query('INSERT INTO er_push_deliveries(event_id,subscription_id) SELECT $1,id FROM er_push_subscriptions WHERE enabled ON CONFLICT DO NOTHING',[event.id]);
  return event.id;
 }
-async function claimPending(){
+async function claimPending(eventId=null){
  return (await db().query(`WITH picked AS (
    SELECT d.event_id,d.subscription_id FROM er_push_deliveries d JOIN er_push_subscriptions s ON s.id=d.subscription_id
-   WHERE s.enabled AND d.attempts<3 AND ((d.state='pending' AND d.next_attempt<=now()) OR (d.state='sending' AND d.attempted_at<now()-interval '2 minutes'))
+   WHERE s.enabled AND ($1::uuid IS NULL OR d.event_id=$1) AND d.attempts<3 AND ((d.state='pending' AND d.next_attempt<=now()) OR (d.state='sending' AND d.attempted_at<now()-interval '2 minutes'))
    ORDER BY d.next_attempt LIMIT 40 FOR UPDATE OF d SKIP LOCKED
  ),claimed AS (
    UPDATE er_push_deliveries d SET state='sending',attempts=d.attempts+1,attempted_at=now()
    FROM picked p WHERE d.event_id=p.event_id AND d.subscription_id=p.subscription_id
    RETURNING d.event_id,d.subscription_id,d.attempts
  )
- SELECT c.*,s.endpoint,s.p256dh,s.auth_key,a.title,a.body,a.url FROM claimed c JOIN er_push_subscriptions s ON s.id=c.subscription_id JOIN er_activity a ON a.id=c.event_id`)).rows;
+ SELECT c.*,s.endpoint,s.p256dh,s.auth_key,a.title,a.body,a.url FROM claimed c JOIN er_push_subscriptions s ON s.id=c.subscription_id JOIN er_activity a ON a.id=c.event_id`,[eventId])).rows;
 }
 async function deliver(row){
  try{
@@ -50,12 +51,12 @@ async function deliver(row){
    if(!expired)console.warn('Olympics push delivery:',status||'network error');
  }
 }
-export async function dispatchPending(){
+export async function dispatchPending(eventId=null){
  if(!pushConfigured())return;
  // Reclaim abandoned sends, and let multiple requests safely drain different rows.
  const start=Date.now();
  for(let batch=0;batch<5&&Date.now()-start<40000;batch++){
-   const rows=await claimPending();
+   const rows=await claimPending(eventId);
    for(let i=0;i<rows.length;i+=10)await Promise.allSettled(rows.slice(i,i+10).map(deliver));
    if(rows.length<40)break;
  }

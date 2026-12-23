@@ -32,6 +32,7 @@ export function activityMessage(action,actor,outcome,context={}){
    return {title:name+' comentó en '+short(c.discipline_name,70),body:short(c.body,130),url:disciplineUrl(c.kind,c.discipline_id)+'&comments=1'};
  }
  if(action==='comment_moderate'&&outcome?.comment)return {title:'Comentarios de El Regreso',body:outcome.comment.hidden?'El Comité moderó un comentario.':'El Comité restauró un comentario.',url:'/'};
+ if(action==='challenge_accept'&&!outcome?.existing)return {title:'⚔️ ¡Desafío aceptado!',body:short(outcome.champion,80)+' aceptó el desafío de '+short(outcome.challenger,80)+' por la corona de '+sport+'. ¡Que gane el mejor!',url:disciplineUrl('crown',context.discipline_id)+'&challenge='+encodeURIComponent(outcome.id)};
  if(action==='challenge'&&!outcome?.existing)return {title:'⚔️ Nuevo desafío',body:name+' desafió a '+short(outcome.champion,80)+' en '+sport+'.',url:disciplineUrl('crown',context.discipline_id)};
  if(action==='submit')return {title:'Nueva solicitud de '+type,body:name+' registró una '+(type==='corona'?'corona':'marca')+' en '+sport+'. Pendiente del Comité.',url:url()};
  if(['official_create','official_edit','review','rectify'].includes(action)){

@@ -155,3 +155,28 @@ test('actividad notifica comentarios, corona, récord y desafíos nuevos sin dup
  assert.equal(activityMessage('video_chunk','Facu',{},{}),null);
  assert.match(activityMessage('profile_join','Facu',{},{}).body,/Facu/);
 });
+
+
+test('aceptación autenticada: campeón y Comité de titular manual, no terceros ni duplicados',async()=>{
+ const {canAcceptChallenge,challengeStatus,challengeLink,challengeAction}=await import('../lib/rules.js');
+ const ch={id:'uuid',status:'open',champion_id:'champion',challenger_id:'challenger',created_at:'2026-12-23T16:00:00Z'};
+ assert.equal(canAcceptChallenge(ch,{id:'champion'}),true);
+ assert.equal(canAcceptChallenge(ch,{id:'challenger'}),false);
+ assert.equal(canAcceptChallenge(ch,{id:'other',admin:true}),false);
+ assert.equal(canAcceptChallenge({...ch,champion_id:'manual:uuid'},{id:'other',admin:true}),true);
+ assert.equal(canAcceptChallenge({...ch,accepted_at:'2026-12-23'},{id:'champion'}),false);
+ assert.equal(canAcceptChallenge({...ch,status:'submitted'},{id:'champion'}),false);
+ assert.equal(challengeStatus(ch),'Pendiente de aceptación');
+ assert.equal(challengeStatus({...ch,accepted_at:'2026-12-23'}),'Desafío aceptado');
+ assert.equal(challengeStatus({...ch,status:'submitted',accepted_at:'2026-12-23'}),'Resultado pendiente del Comité');
+ assert.equal(challengeAction({athlete_id:'champion',event_at:'2026-12-20'},'challenger',{...ch,accepted_at:'2026-12-23'},new Date('2026-12-23T17:00:00Z')).action,'accepted');
+ assert.equal(challengeLink('https://example.com',3,'uuid'),'https://example.com/?tab=crowns&discipline=3&challenge=uuid');
+});
+test('notificar aceptación con nombres y enlace exacto una única vez',async()=>{
+ const {activityMessage}=await import('../lib/notification-rules.js');
+ const r={id:'uuid',champion:'Tomi',challenger:'Air',sport:'Básquet',discipline_id:3};
+ const msg=activityMessage('challenge_accept','Comité',r,{discipline_id:3,discipline_name:'Básquet'});
+ assert.match(msg.title,/Desafío aceptado/);assert.match(msg.body,/Tomi aceptó el desafío de Air/);
+ assert.equal(msg.url,'/?tab=crowns&discipline=3&challenge=uuid');
+ assert.equal(activityMessage('challenge_accept','Comité',{id:'uuid',existing:true},{}),null);
+});

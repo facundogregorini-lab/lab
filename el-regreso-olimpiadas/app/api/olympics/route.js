@@ -3,7 +3,7 @@ import {queueActivity,dispatchPending} from '../../../lib/push.js';
 import {randomUUID,createHash} from 'node:crypto';
 import {authenticatedUser,isAdmin} from '../../../lib/auth.js';
 import {db,transaction} from '../../../lib/db.js';
-import {bestMark,remainingDays,challengeAction,decodeEvidence,validResultValue,isoDay,validEventDate,disciplineSettings,rectifiedResult,validateLinkedCorrection,competitionMode,allowsKind,VIDEO_LIMIT,VIDEO_CHUNK,videoMime,validVideoHeader,byteRange,isCup,championNames,validateNewOfficial,validComment} from '../../../lib/rules.js';
+import {bestMark,remainingDays,challengeAction,decodeEvidence,validResultValue,isoDay,validEventDate,disciplineSettings,rectifiedResult,validateLinkedCorrection,competitionMode,allowsKind,VIDEO_LIMIT,VIDEO_CHUNK,videoMime,validVideoHeader,byteRange,isCup,championNames,validateNewOfficial,validComment,canAcceptChallenge} from '../../../lib/rules.js';
 export const dynamic='force-dynamic';
 export const runtime='nodejs';
 export const maxDuration=60;
@@ -110,7 +110,7 @@ export async function GET(req){
     c.query('SELECT d.*, (EXISTS(SELECT 1 FROM er_results r WHERE r.discipline_id=d.id) OR EXISTS(SELECT 1 FROM er_challenges ch WHERE ch.discipline_id=d.id)) AS has_history, EXISTS(SELECT 1 FROM er_results mr WHERE mr.discipline_id=d.id AND (mr.kind=\'mark\' OR mr.value IS NOT NULL)) AS has_measured_history FROM er_disciplines d WHERE d.active ORDER BY d.id'),
     c.query('SELECT '+cols+' FROM er_results r JOIN er_profiles p ON p.id=r.athlete_id LEFT JOIN er_profiles dp ON dp.id=r.defeated_id JOIN er_profiles sp ON sp.id=r.submitted_by WHERE r.status=\'approved\' OR r.athlete_id=$1 OR r.submitted_by=$1 OR EXISTS(SELECT 1 FROM er_result_members m WHERE m.result_id=r.id AND m.profile_id=$1) OR $2 ORDER BY r.event_at DESC,r.created_at DESC',[user.id,admin]),
     c.query('SELECT id,name FROM er_profiles ORDER BY name'),
-    c.query('SELECT c.*,p.name AS champion_name FROM er_challenges c JOIN er_profiles p ON p.id=c.champion_id WHERE c.challenger_id=$1 OR c.champion_id=$1 ORDER BY c.created_at DESC',[user.id]),
+    c.query("SELECT c.*,p.name AS champion_name,cp.name AS challenger_name FROM er_challenges c JOIN er_profiles p ON p.id=c.champion_id JOIN er_profiles cp ON cp.id=c.challenger_id WHERE c.status IN ('open','submitted') OR c.challenger_id=$1 OR c.champion_id=$1 ORDER BY c.created_at DESC",[user.id]),
     c.query('SELECT m.id,m.discipline_id,m.kind,m.body,m.created_at,m.hidden,m.moderated_at,p.name AS author_name,d.name AS discipline_name FROM er_comments m JOIN er_profiles p ON p.id=m.author_id JOIN er_disciplines d ON d.id=m.discipline_id WHERE NOT m.hidden OR $1::boolean ORDER BY m.created_at DESC,m.id DESC',[admin])
   ]);
   const disciplines=ds.rows.map(d=>{
@@ -213,6 +213,23 @@ export async function POST(req){
      if(eligibility.action==='resend')return {id:prev.id,champion:championNames(crown),sport:d.name,existing:true};
      if(!eligibility.ok)throw bad(eligibility.reason,409);
      const r=await c.query('INSERT INTO er_challenges(discipline_id,challenger_id,champion_id) VALUES($1,$2,$3) RETURNING id',[d.id,user.id,crown.athlete_id]);return {id:r.rows[0].id,champion:championNames(crown),sport:d.name};
+   }
+   if(b.action==='challenge_accept'){
+     if(typeof b.id!=='string'||!uid.test(b.id))throw bad('Desafío inválido.');
+     const found=(await c.query('SELECT discipline_id FROM er_challenges WHERE id=$1',[b.id])).rows[0];
+     if(!found)throw bad('Desafío no disponible.',404);
+     await lockSport(c,found.discipline_id);const d=await disciplineFor(c,found.discipline_id);ensureKind(d,'crown');
+     const ch=(await c.query('SELECT * FROM er_challenges WHERE id=$1 FOR UPDATE',[b.id])).rows[0];
+     const viewer={id:user.id,admin:isAdmin(user)};
+     if(!ch||(ch.champion_id!==viewer.id&&!(viewer.admin&&ch.champion_id.startsWith('manual:'))))throw bad('Solo el campeón o el Comité (si es un titular manual) pueden confirmar.',403);
+     if(ch.accepted_at)return {id:ch.id,existing:true};
+     if(!canAcceptChallenge(ch,viewer))throw bad('Desafío no disponible.',409);
+     const crown=await crownFor(c,d.id);
+     if(!crown||remainingDays(crown.event_at)<=0||crown.athlete_id!==ch.champion_id)throw bad('La corona cambió o venció.',409);
+     const challenger=await profileFor(c,ch.challenger_id), champion=await profileFor(c,ch.champion_id);
+     const source=ch.champion_id===user.id?'champion':'committee';
+     await c.query('UPDATE er_challenges SET accepted_at=now(),accepted_by=$2,acceptance_source=$3 WHERE id=$1 AND accepted_at IS NULL',[ch.id,user.id,source]);
+     return {id:ch.id,discipline_id:d.id,sport:d.name,challenger:challenger.name,champion:champion.name,source};
    }
    if(b.action==='official_create'){
      needAdmin(user);

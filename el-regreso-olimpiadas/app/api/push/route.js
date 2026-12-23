@@ -1,4 +1,5 @@
 import {after} from 'next/server';
+import {createHash} from 'node:crypto';
 import {authenticatedUser} from '../../../lib/auth.js';
 import {db} from '../../../lib/db.js';
 import {pushConfigured,sendPush,dispatchPending} from '../../../lib/push.js';
@@ -13,8 +14,17 @@ async function member(){
  const p=(await db().query('SELECT id FROM er_profiles WHERE id=$1',[user.id])).rows[0];
  return p?user:null;
 }
-export async function GET(){
+export async function GET(req){
  try{
+  const dispatch=new URL(req.url).searchParams.get('dispatch');
+  // A high-entropy, hashed, expiring, one-time capability can only drain an already-authorized acceptance event; it cannot read or create anything.
+  if(dispatch!==null){
+    if(!/^[a-f0-9]{64}$/.test(dispatch))return out({error:'Inválido.'},404);
+    const hash=createHash('sha256').update(dispatch).digest('hex');
+    const event=(await db().query("UPDATE er_activity SET dispatch_key_hash=NULL WHERE dispatch_key_hash=$1 AND action='challenge_accept' AND created_at>now()-interval '20 minutes' RETURNING id",[hash])).rows[0];
+    if(!event)return out({error:'No disponible.'},404);
+    await dispatchPending(event.id);return out({ok:true});
+  }
   if(!await member())return out({error:'Ingresá con tu correo.'},401);
   return out({configured:pushConfigured(),publicKey:pushConfigured()?process.env.VAPID_PUBLIC_KEY:null});
  }catch{ return out({error:'No pudimos conectar las notificaciones.'},500); }
