@@ -251,6 +251,11 @@ figcaption{font-size:.92rem;color:var(--mute);padding-top:10px}
 .js .reveal.is-in{opacity:1;transform:none}
 
 /* Responsive */
+.brand__txt small,.menu a{white-space:nowrap}
+@media (min-width:1021px) and (max-width:1280px){
+  .menu{gap:18px}
+  .brand__txt small{letter-spacing:.08em}
+}
 @media (max-width:1020px){
   .menu{position:fixed;inset:0;background:var(--navy);color:#fff;flex-direction:column;justify-content:center;align-items:center;gap:22px;opacity:0;visibility:hidden;transition:opacity .35s,visibility .35s;z-index:-1}
   .menu a{font-family:var(--serif);font-size:1.9rem;font-weight:400}
